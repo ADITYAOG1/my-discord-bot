@@ -201,6 +201,16 @@ client.on('messageCreate', async (msg) => {
     }
     if (cmd === 'untimeout') { await target.timeout(null); return await done('untimed out'); }
     if (cmd === 'warn') {
+      const doc = await warns.findOneAndUpdate(filter,
+        { $inc: { count: 1 }, $push: { reasons: reason } },
+        { upsert: true, returnDocument: 'after' });
+      await say(`${who} is warned by ${msg.author} ${reason} #${doc.count} ${OK}`);
+      const p = PUNISH[doc.count] ?? (doc.count > 16 ? PUNISH[16] : null);
+      if (!p) return;
+      if (p.timeout) await target.timeout(p.timeout, `${doc.count} warns`);
+      else await ban(p.ban);
+      return await say(`${who} got a ${p.label} for ${doc.count} warns ${OK}`);
+    }
   } catch (err) {
     console.error(err);
     await say("Couldn't do that. Check my permissions and role position.").catch(() => {});
