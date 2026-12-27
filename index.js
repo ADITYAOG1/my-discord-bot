@@ -26,7 +26,7 @@ const afk = new Map();
 // ---------- helpers ----------
 const UNITS = { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5 };
 const parseTime = (t = '') => {
-  const m = t.match(/^(\d+)([smhdw])$/i);
+  const m = t.match(/^([1-9]\d*)([smhdw])$/i);
   return m ? m[1] * UNITS[m[2].toLowerCase()] : null;
 };
 const getId = (t = '') => t.match(/^(?:<@!?)?(\d{17,20})>?$/)?.[1];
@@ -103,7 +103,7 @@ client.on('messageCreate', async (msg) => {
     const args = msg.content.slice(used.length).trim().split(/\s+/);
     const cmd = args.shift().toLowerCase();
 
-    if (NEEDS[cmd] && !msg.member.permissions.has(NEEDS[cmd])) {
+    if (Object.hasOwn(NEEDS, cmd) && !msg.member.permissions.has(NEEDS[cmd])) {
       return await say("You don't have permission to use this.");
     }
 
@@ -150,7 +150,7 @@ client.on('messageCreate', async (msg) => {
       return await say(`Slowmode set to ${s}s by ${msg.author} ${OK}`);
     }
 
-    if (!NEEDS[cmd]) return;
+    if (!Object.hasOwn(NEEDS, cmd)) return;
 
     // Member moderation
     const id = getId(args.shift());
@@ -201,16 +201,6 @@ client.on('messageCreate', async (msg) => {
     }
     if (cmd === 'untimeout') { await target.timeout(null); return await done('untimed out'); }
     if (cmd === 'warn') {
-      const doc = await warns.findOneAndUpdate(filter,
-        { $inc: { count: 1 }, $push: { reasons: reason } },
-        { upsert: true, returnDocument: 'after' });
-      await say(`${who} is warned by ${msg.author} ${reason} #${doc.count} ${OK}`);
-      const p = PUNISH[doc.count] ?? (doc.count > 16 ? PUNISH[16] : null);
-      if (!p) return;
-      if (p.timeout) await target.timeout(p.timeout, `${doc.count} warns`);
-      else await ban(p.ban);
-      return await say(`${who} got a ${p.label} for ${doc.count} warns ${OK}`);
-    }
   } catch (err) {
     console.error(err);
     await say("Couldn't do that. Check my permissions and role position.").catch(() => {});
