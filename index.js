@@ -2,7 +2,7 @@ const http = require('http');
 const { MongoClient } = require('mongodb');
 const {
   Client, GatewayIntentBits, PermissionFlagsBits: P, EmbedBuilder,
-  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags,
+  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType,
 } = require('discord.js');
 
 const PREFIX = '-';
@@ -17,7 +17,7 @@ const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
   allowedMentions: { parse: ['users'], repliedUser: false },
-  presence: { status: 'dnd' },
+  presence: { status: 'dnd', activities: [{ name: 'over the server 👀', type: ActivityType.Watching }] },
 });
 
 let warns, tempbans;
@@ -51,17 +51,17 @@ const NEEDS = {
 // ---------- help menu ----------
 const line = (usage, text) => `${DOT} \`${PREFIX}${usage}\` : ${text}`;
 const PAGES = {
-  staff: { emoji: '👑', title: 'Staff Hierarchy', text: [
+  staff: { color: 0xf1c40f, emoji: '👑', title: 'Staff Hierarchy', text: [
     '`Head` > `Senior Admin` > `Junior Admin` > `Senior Moderator` > `Moderator` > `Junior Moderator` > `Staff`',
   ] },
-  warns: { emoji: '🚨', title: 'Warnings', text: [
+  warns: { color: 0xe74c3c, emoji: '🚨', title: 'Warnings', text: [
     line('warn @user [reason]', 'Warn a member'),
     line('warns @user', 'Check warnings'),
     line('clearwarns @user', 'Reset warnings'),
     '', '**Warn Punishments**',
     ...Object.entries(PUNISH).map(([n, p]) => `\`${n}\` : ${p.label}`),
   ] },
-  punish: { emoji: '⚔️', title: 'Punishments', text: [
+  punish: { color: 0x9b59b6, emoji: '⚔️', title: 'Punishments', text: [
     line('timeout @user 10m [reason]', 'Timeout'),
     line('untimeout @user', 'Remove timeout'),
     line('kick @user [reason]', 'Kick'),
@@ -72,17 +72,33 @@ const PAGES = {
     line('unlock', 'Unlock channel'),
     line('slowmode <seconds>', 'Set slowmode'),
   ] },
-  general: { emoji: '🌸', title: 'General Commands', text: [
+  general: { color: 0xff79c6, emoji: '🌸', title: 'General Commands', text: [
     line('afk [reason]', 'Set AFK'),
     line('av [@user]', 'View avatar'),
-    line('coinflip', 'Heads or tails'),
     line('help', 'Show this menu'),
+    line('ping', 'Bot speed'),
+    line('userinfo [@user]', 'Member card'),
+    line('serverinfo', 'Server card'),
+  ] },
+  fun: { color: 0x2ecc71, emoji: '🎮', title: 'Fun Zone', text: [
+    line('8ball <question>', 'Ask the magic ball'),
+    line('roll [sides]', 'Roll a dice'),
+    line('ship @user', 'Love meter'),
+    line('coinflip', 'Heads or tails'),
   ] },
 };
 
-const embed = (title, text) => new EmbedBuilder().setColor(0x5865f2)
+const embed = (title, text, color = 0x5865f2) => new EmbedBuilder().setColor(color)
   .setTitle(title).setDescription(text)
+  .setThumbnail(client.user.displayAvatarURL())
   .setFooter({ text: 'goodluck moderators' }).setTimestamp();
+
+const bar = (value, max) => {
+  const n = Math.round(Math.min(value / max, 1) * 10);
+  return '🟥'.repeat(n) + '⬛'.repeat(10 - n);
+};
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+const card = (title, text, color) => ({ embeds: [embed(title, text, color)] });
 
 // ---------- commands ----------
 client.on('messageCreate', async (msg) => {
@@ -130,6 +146,36 @@ client.on('messageCreate', async (msg) => {
     }
     if (cmd === 'coinflip') return await say(Math.random() < 0.5 ? '🪙 Heads' : '🪙 Tails');
 
+    if (cmd === 'ping') return await say(card('🏓 Pong!', `Latency: **${Math.max(client.ws.ping, 0)}ms**`));
+    if (cmd === '8ball') {
+      if (!args.length) return await say('Ask me a question first 🎱');
+      return await say(card('🎱 Magic 8-Ball', pick(['Yes, definitely.', 'No way.', 'Ask again later.',
+        'Signs point to yes.', 'Very doubtful.', 'Without a doubt.']), 0x2ecc71));
+    }
+    if (cmd === 'roll') {
+      const sides = Math.min(Math.max(parseInt(args[0], 10) || 6, 2), 1000);
+      return await say(`🎲 ${msg.author} rolled **${1 + Math.floor(Math.random() * sides)}** (1-${sides})`);
+    }
+    if (cmd === 'ship') {
+      const other = getId(args[0]);
+      if (!other) return await say('Mention someone to ship with 💘');
+      const score = Number((BigInt(other) + BigInt(msg.author.id)) % 101n);
+      return await say(card('💘 Love Meter', `${msg.author} + <@${other}>\n${bar(score, 100)} **${score}%**`, 0xff79c6));
+    }
+    if (cmd === 'userinfo') {
+      const m = await msg.guild.members.fetch(getId(args[0]) || msg.author.id);
+      const t = (ms) => `<t:${Math.floor(ms / 1000)}:R>`;
+      return await say({ embeds: [embed(`🪪 ${m.user.username}`,
+        `**Joined server:** ${t(m.joinedTimestamp)}\n**Account made:** ${t(m.user.createdTimestamp)}\n**Top role:** ${m.roles.highest}`)
+        .setThumbnail(m.displayAvatarURL({ size: 256 }))] });
+    }
+    if (cmd === 'serverinfo') {
+      const g = msg.guild;
+      return await say({ embeds: [embed(`🏰 ${g.name}`,
+        `**Members:** ${g.memberCount}\n**Channels:** ${g.channels.cache.size}\n**Boosts:** ${g.premiumSubscriptionCount ?? 0}`)
+        .setThumbnail(g.iconURL({ size: 256 }))] });
+    }
+
     // Channel tools
     if (cmd === 'purge') {
       const n = Number(args[0]);
@@ -161,7 +207,11 @@ client.on('messageCreate', async (msg) => {
     if (cmd === 'warns') {
       const doc = await warns.findOne(filter);
       const list = doc?.reasons.slice(-10).map((r) => `• ${r}`).join('\n') || '';
-      return await say(`${who} has ${doc?.count ?? 0} warns\n${list}`.slice(0, 2000));
+      const count = doc?.count ?? 0;
+      const next = Object.keys(PUNISH).map(Number).find((n) => n > count);
+      const progress = next ? `${bar(count, next)}\nNext: **${PUNISH[next].label}** at ${next}` : 'Top of the ladder';
+      return await say(card('🚨 Warn Record',
+        `${who} has **${count}** warns\n${progress}\n\n${list}`.slice(0, 4000), 0xe74c3c));
     }
     if (cmd === 'clearwarns') {
       await warns.deleteOne(filter);
@@ -221,7 +271,7 @@ client.on('interactionCreate', async (i) => {
   if (!i.isStringSelectMenu() || i.customId !== 'help_menu') return;
   const p = PAGES[i.values[0]];
   if (!p) return;
-  await i.reply({ embeds: [embed(`${p.emoji} ${p.title}`, p.text.join('\n'))],
+  await i.reply({ embeds: [embed(`${p.emoji} ${p.title}`, p.text.join('\n'), p.color)],
     flags: MessageFlags.Ephemeral }).catch(console.error);
 });
 
@@ -240,7 +290,7 @@ async function liftBans() {
 }
 
 (async () => {
-  const mongo = await new MongoClient(process.env.MONGODB_URI).connect();
+  const mongo = await new MongoClient(process.env.MONGODB_URI || process.env.MONGO_URI).connect();
   warns = mongo.db('bot').collection('warns');
   tempbans = mongo.db('bot').collection('tempbans');
   client.once('clientReady', () => {
