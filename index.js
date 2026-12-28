@@ -20,7 +20,7 @@ const client = new Client({
   presence: { status: 'dnd', activities: [{ name: 'over the server 👀', type: ActivityType.Watching }] },
 });
 
-let warns, tempbans;
+let warns, tempbans, flags;
 const afk = new Map();
 
 // ---------- helpers ----------
@@ -329,6 +329,57 @@ async function loadEmojis() {
   console.log('Emojis ready');
 }
 
+// One-time cleanup of fancy channel names, remembered in the database
+const NAMES = {
+  '1475748787384483866': 'Gateway',
+  '1475748787384483867': 'welcome',
+  '1475748787384483868': 'goodbye',
+  '1475748787820695623': 'selfrole',
+  '1475748787820695624': 'Important',
+  '1475748787820695625': 'promotion',
+  '1475748787820695626': 'event',
+  '1475748787820695628': 'Perk Rewards',
+  '1475748787820695629': 'boost',
+  '1475748787820695630': 'boost-perk',
+  '1475748787984142387': 'Events',
+  '1475748787984142388': 'giveaways',
+  '1475748787984142389': 'quick-drop',
+  '1475748787984142393': 'Fun Zone',
+  '1475748787984142394': 'gaming-chat',
+  '1475748787984142395': 'general-chat',
+  '1475748787984142396': 'poke-two',
+  '1475748788256641247': 'bot-command',
+  '1475748788256641252': 'Service',
+  '1475748788256641253': 'ticket',
+  '1475748788466483335': 'Voice',
+  '1475748788466483336': 'Chill VC',
+  '1475748788466483337': 'Talk Zone',
+  '1475748788466483339': 'Friends VC',
+  '1475748788466483340': 'Private VC',
+  '1475791324136603780': 'rules',
+  '1475791586968469615': 'international',
+  '1475792365766574141': 'selfies',
+  '1475799272883748956': 'Partners',
+  '1475799831849992202': 'partners',
+  '1475799970752893088': 'server-ad',
+  '1476304334240223323': 'levels',
+};
+async function cleanNames() {
+  if (await flags.findOne({ _id: 'cleanNames' })) return;
+  let renamed = 0, failed = 0;
+  for (const [id, name] of Object.entries(NAMES)) {
+    try {
+      const channel = await client.channels.fetch(id);
+      if (channel.name !== name) { await channel.setName(name); renamed++; }
+    } catch (err) {
+      failed++;
+      console.error(`Rename ${name} failed:`, err.message);
+    }
+  }
+  if (!failed) await flags.insertOne({ _id: 'cleanNames' });
+  console.log(`Channel names: ${renamed} renamed, ${failed} failed`);
+}
+
 // Lift expired temp bans every minute
 async function liftBans() {
   for (const b of await tempbans.find({ until: { $lte: Date.now() } }).toArray()) {
@@ -347,9 +398,11 @@ async function liftBans() {
   const mongo = await new MongoClient(process.env.MONGODB_URI || process.env.MONGO_URI).connect();
   warns = mongo.db('bot').collection('warns');
   tempbans = mongo.db('bot').collection('tempbans');
+  flags = mongo.db('bot').collection('flags');
   client.once('clientReady', () => {
     console.log(`Logged in as ${client.user.tag}`);
     loadEmojis().catch(console.error);
+    cleanNames().catch(console.error);
     setInterval(() => liftBans().catch(console.error), 60000);
   });
   await client.login(process.env.TOKEN);
