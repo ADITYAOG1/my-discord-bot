@@ -6,9 +6,9 @@ const {
 } = require('discord.js');
 
 const PREFIX = '-';
-const OK = '<:ok:1552499203811450891>';     // use <a:...> if animated
-const DOT = '<:dot:1555866911378776144>';
-const LUCK = '<:luck:1555867064516874341>';
+let OK = '<:ok:1552499203811450891>';     // use <a:...> if animated
+let DOT = '<:dot:1555866911378776144>';
+let LUCK = '<:luck:1555867064516874341>';
 
 // Keeps Render's web service port open
 http.createServer((_, res) => res.end('Bot is running')).listen(process.env.PORT || 3000);
@@ -275,6 +275,28 @@ client.on('interactionCreate', async (i) => {
     flags: MessageFlags.Ephemeral }).catch(console.error);
 });
 
+// Copies the custom emojis into the bot's own emoji list, so they work in any server
+async function loadEmojis() {
+  const have = await client.application.emojis.fetch();
+  const get = async (name, id, old) => {
+    try {
+      const emoji = have.find((e) => e.name === name) ?? await client.application.emojis.create({
+        name, attachment: `https://cdn.discordapp.com/emojis/${id}.gif?size=128`,
+      });
+      const tag = emoji.toString();
+      for (const p of Object.values(PAGES)) p.text = p.text.map((t) => t.replaceAll(old, tag));
+      return tag;
+    } catch (err) {
+      console.error(`Emoji ${name} failed:`, err.message);
+      return old;
+    }
+  };
+  OK = await get('ok', '1552499203811450891', OK);
+  DOT = await get('dot', '1555866911378776144', DOT);
+  LUCK = await get('luck', '1555867064516874341', LUCK);
+  console.log('Emojis ready');
+}
+
 // Lift expired temp bans every minute
 async function liftBans() {
   for (const b of await tempbans.find({ until: { $lte: Date.now() } }).toArray()) {
@@ -295,6 +317,7 @@ async function liftBans() {
   tempbans = mongo.db('bot').collection('tempbans');
   client.once('clientReady', () => {
     console.log(`Logged in as ${client.user.tag}`);
+    loadEmojis().catch(console.error);
     setInterval(() => liftBans().catch(console.error), 60000);
   });
   await client.login(process.env.TOKEN);
