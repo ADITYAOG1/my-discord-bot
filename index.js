@@ -2,7 +2,7 @@ const http = require('http');
 const { MongoClient } = require('mongodb');
 const {
   Client, GatewayIntentBits, PermissionFlagsBits: P, EmbedBuilder,
-  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType,
+  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ChannelType,
 } = require('discord.js');
 
 const PREFIX = '-';
@@ -14,13 +14,13 @@ let LUCK = '<:luck:1555867064516874341>';
 http.createServer((_, res) => res.end('Bot is running')).listen(process.env.PORT || 3000);
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers,
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildInvites,
     GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
   allowedMentions: { parse: ['users'], repliedUser: false },
   presence: { status: 'dnd', activities: [{ name: 'over the server 👀', type: ActivityType.Watching }] },
 });
 
-let warns, tempbans, flags;
+let warns, tempbans, flags, joins;
 const afk = new Map();
 
 // ---------- helpers ----------
@@ -80,6 +80,8 @@ const PAGES = {
     line('ping', 'Bot speed'),
     line('userinfo [@user]', 'Member card'),
     line('serverinfo', 'Server card'),
+    line('invites [@user]', 'Invite count'),
+    line('inviteboard', 'Top inviters'),
   ] },
   fun: { color: 0x2ecc71, emoji: '🎮', title: 'Fun Zone', text: [
     line('8ball <question>', 'Ask the magic ball'),
@@ -128,10 +130,88 @@ client.on('guildMemberAdd', (member) => {
   if (member.guild.id === HOME && !member.user.bot) sendWelcome(member).catch(console.error);
 });
 
+// ---------- mod logs ----------
+let creating;
+const logChannel = async (guild) => {
+  const found = guild.channels.cache.find((ch) => ch.isTextBased() && ch.name.includes('mod-logs'));
+  if (found) return found;
+  const staff = guild.roles.cache.filter((r) => !r.managed && r.id !== guild.id && r.permissions.has(P.ModerateMembers));
+  creating ??= guild.channels.create({
+    name: 'mod-logs', type: ChannelType.GuildText,
+    permissionOverwrites: [
+      { id: guild.id, deny: [P.ViewChannel] },
+      { id: client.user.id, allow: [P.ViewChannel, P.SendMessages, P.EmbedLinks] },
+      ...staff.map((r) => ({ id: r.id, allow: [P.ViewChannel] })),
+    ],
+  }).finally(() => { creating = null; });
+  return creating;
+};
+const modLog = async (guild, text) => {
+  if (guild.id !== HOME) return;
+  try {
+    const channel = await logChannel(guild);
+    await channel.send({ embeds: [new EmbedBuilder().setColor(0xe67e22).setDescription(text.slice(0, 4000)).setTimestamp()] });
+  } catch (err) {
+    console.error('Mod log failed:', err.message);
+  }
+};
+
+// ---------- invite tracker ----------
+const inviteCache = new Map();
+const remember = (i) => inviteCache.set(i.code, { uses: i.uses ?? 0, max: i.maxUses, by: i.inviterId });
+client.on('inviteCreate', (i) => { if (i.guild?.id === HOME) remember(i); });
+
+async function findInviter(guild) {
+  const now = await guild.invites.fetch();
+  let by = now.find((i) => inviteCache.has(i.code) && i.uses > inviteCache.get(i.code).uses)?.inviterId;
+  if (!by) {
+    // a limited invite disappears once its last use is taken
+    const gone = [...inviteCache].filter(([code, i]) => !now.has(code) && i.max && i.uses === i.max - 1);
+    if (gone.length === 1) by = gone[0][1].by;
+  }
+  inviteCache.clear();
+  now.forEach(remember);
+  return by;
+}
+client.on('guildMemberAdd', async (member) => {
+  if (member.guild.id !== HOME || member.user.bot) return;
+  try {
+    const by = await findInviter(member.guild);
+    const filter = { guild: HOME, user: member.id };
+    if (by) await joins.updateOne(filter, { $set: { by, left: false } }, { upsert: true });
+    else await joins.deleteOne(filter);
+    await modLog(member.guild, `📥 ${member} joined. Invited by: ${by ? `<@${by}>` : 'unknown'}`);
+  } catch (err) {
+    console.error('Invite tracking failed:', err.message);
+  }
+});
+client.on('guildMemberRemove', async (member) => {
+  if (member.guild.id !== HOME || member.user.bot) return;
+  try {
+    await joins.updateOne({ guild: HOME, user: member.id }, { $set: { left: true } });
+    await modLog(member.guild, `📤 ${member} left the server.`);
+  } catch (err) {
+    console.error('Leave tracking failed:', err.message);
+  }
+});
+async function setupLogs() {
+  const guild = await client.guilds.fetch(HOME);
+  await logChannel(guild);
+  (await guild.invites.fetch()).forEach(remember);
+  console.log(`Invite tracker ready: ${inviteCache.size} invites`);
+}
+
 // ---------- commands ----------
 client.on('messageCreate', async (msg) => {
   if (msg.author.bot || !msg.guild) return;
-  const say = (content) => msg.channel.send(content);
+  let isMod = false;
+  const say = async (content) => {
+    const sent = await msg.channel.send(content);
+    if (isMod && typeof content === 'string' && content.includes(OK)) {
+      await modLog(msg.guild, `${content}\nChannel: ${msg.channel}`);
+    }
+    return sent;
+  };
 
   try {
     // AFK: clear on return, notify on mention
@@ -147,6 +227,7 @@ client.on('messageCreate', async (msg) => {
     const args = msg.content.slice(used.length).trim().split(/\s+/);
     const cmd = args.shift().toLowerCase();
 
+    isMod = Object.hasOwn(NEEDS, cmd);
     if (Object.hasOwn(NEEDS, cmd) && !msg.member.permissions.has(NEEDS[cmd])) {
       return await say("You don't have permission to use this.");
     }
@@ -207,6 +288,19 @@ client.on('messageCreate', async (msg) => {
     if (cmd === 'testwelcome') {
       if (msg.guild.id !== HOME) return;
       return await sendWelcome(msg.member);
+    }
+
+    if (cmd === 'invites') {
+      const id = getId(args[0]) || msg.author.id;
+      const total = await joins.countDocuments({ guild: msg.guild.id, by: id });
+      const left = await joins.countDocuments({ guild: msg.guild.id, by: id, left: true });
+      return await say(card('📨 Invites', `<@${id}> has **${total - left}** invites\nJoined: ${total} | Left: ${left}`, 0x3498db));
+    }
+    if (cmd === 'inviteboard') {
+      const top = await joins.aggregate([{ $match: { guild: msg.guild.id, left: false } },
+        { $group: { _id: '$by', n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 10 }]).toArray();
+      const list = top.map((t, i) => `**${i + 1}.** <@${t._id}> : ${t.n}`).join('\n') || 'No invites tracked yet.';
+      return await say(card('🏆 Invite Leaderboard', list, 0x3498db));
     }
 
     // Channel tools
@@ -379,6 +473,7 @@ async function liftBans() {
       if (err.code !== 10026) { console.error(err); continue; } // 10026 = not banned
     }
     await tempbans.deleteOne({ _id: b._id });
+    await modLog(guild, `⏰ Temp ban ended for <@${b.user}>`);
   }
 }
 
@@ -387,10 +482,12 @@ async function liftBans() {
   warns = mongo.db('bot').collection('warns');
   tempbans = mongo.db('bot').collection('tempbans');
   flags = mongo.db('bot').collection('flags');
+  joins = mongo.db('bot').collection('joins');
   client.once('clientReady', () => {
     console.log(`Logged in as ${client.user.tag}`);
     loadEmojis().catch(console.error);
     cleanNames().catch(console.error);
+    setupLogs().catch(console.error);
     setInterval(() => liftBans().catch(console.error), 60000);
   });
   await client.login(process.env.TOKEN);
