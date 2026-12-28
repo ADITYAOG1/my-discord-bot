@@ -2,7 +2,7 @@ const http = require('http');
 const { MongoClient } = require('mongodb');
 const {
   Client, GatewayIntentBits, PermissionFlagsBits: P, EmbedBuilder,
-  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ChannelType,
+  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ChannelType, Partials,
 } = require('discord.js');
 
 const PREFIX = '-';
@@ -14,6 +14,7 @@ let LUCK = '<:luck:1555867064516874341>';
 http.createServer((_, res) => res.end('Bot is running')).listen(process.env.PORT || 3000);
 
 const client = new Client({
+  partials: [Partials.GuildMember], // so leaves are seen for members not in the cache
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildInvites,
     GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
   allowedMentions: { parse: ['users'], repliedUser: false },
@@ -45,7 +46,7 @@ const NEEDS = {
   timeout: P.ModerateMembers, untimeout: P.ModerateMembers,
   kick: P.KickMembers, ban: P.BanMembers, unban: P.BanMembers,
   purge: P.ManageMessages, lock: P.ManageChannels, unlock: P.ManageChannels,
-  slowmode: P.ManageChannels, testwelcome: P.ManageGuild,
+  slowmode: P.ManageChannels, testwelcome: P.ManageGuild, testgoodbye: P.ManageGuild,
 };
 
 // ---------- help menu ----------
@@ -72,6 +73,7 @@ const PAGES = {
     line('unlock', 'Unlock channel'),
     line('slowmode <seconds>', 'Set slowmode'),
     line('testwelcome', 'Preview the welcome'),
+    line('testgoodbye', 'Preview the goodbye'),
   ] },
   general: { color: 0xff79c6, emoji: '🌸', title: 'General Commands', text: [
     line('afk [reason]', 'Set AFK'),
@@ -201,6 +203,30 @@ async function setupLogs() {
   console.log(`Invite tracker ready: ${inviteCache.size} invites`);
 }
 
+// ---------- goodbye card ----------
+const GOODBYE_CHANNEL = '1475748787384483868';
+const sendGoodbye = async (member) => {
+  const channel = await member.guild.channels.fetch(GOODBYE_CHANNEL);
+  // uses goodbye.jpg once it is in the repo, the welcome banner until then
+  const file = require('fs').existsSync(`${__dirname}/goodbye.jpg`) ? 'goodbye.jpg' : 'banner.gif';
+  const card = new EmbedBuilder().setColor(0xff8fc7)
+    .setDescription([
+      `> 🌙 **${member.user.username}** has left **Cubic Nation**`,
+      '',
+      '> 🌸 Thank you for the time you spent with us',
+      '',
+      '> 🏮 Our doors are always open if you return',
+      '```UNTIL WE MEET AGAIN. 🍃```',
+    ].join('\n'))
+    .setThumbnail(member.user.displayAvatarURL({ size: 256 }))
+    .setImage(`attachment://${file}`)
+    .setFooter({ text: `🪷 Total Members ${member.guild.memberCount}` });
+  await channel.send({ content: `${member} 🥀 **Goodbye, we'll miss you**`, embeds: [card], files: [`${__dirname}/${file}`] });
+};
+client.on('guildMemberRemove', (member) => {
+  if (member.guild.id === HOME && member.user && !member.user.bot) sendGoodbye(member).catch(console.error);
+});
+
 // ---------- commands ----------
 client.on('messageCreate', async (msg) => {
   if (msg.author.bot || !msg.guild) return;
@@ -301,6 +327,11 @@ client.on('messageCreate', async (msg) => {
         { $group: { _id: '$by', n: { $sum: 1 } } }, { $sort: { n: -1 } }, { $limit: 10 }]).toArray();
       const list = top.map((t, i) => `**${i + 1}.** <@${t._id}> : ${t.n}`).join('\n') || 'No invites tracked yet.';
       return await say(card('🏆 Invite Leaderboard', list, 0x3498db));
+    }
+
+    if (cmd === 'testgoodbye') {
+      if (msg.guild.id !== HOME) return;
+      return await sendGoodbye(msg.member);
     }
 
     // Channel tools
