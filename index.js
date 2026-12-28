@@ -106,22 +106,23 @@ const HOME = '1475748787279495242';
 const WELCOME_CHANNEL = '1475748787384483867';
 const sendWelcome = async (member) => {
   const channel = await member.guild.channels.fetch(WELCOME_CHANNEL);
-  const card = new EmbedBuilder().setColor(0x8b5cf6)
-    .setTitle('✨ Welcome to Cubic Nation ✨')
+  const card = new EmbedBuilder().setColor(0xff8fc7)
     .setDescription([
-      `Hey ${member}, you made it! You are member **#${member.guild.memberCount}**.`,
+      '> 🎀 **Pick your roles in** <#1475748787820695623> 💮',
       '',
-      '**🚀 Start here**',
-      '📜 Read the rules in <#1475791324136603780>',
-      '🎭 Grab your roles in <#1475748787820695623>',
-      '💬 Say hi in <#1475748787984142395>',
+      '> 🏮 **All the news drops in** <#1475748787820695625> 💮',
       '',
-      '> Be kind, have fun and enjoy your stay. 💜',
+      '> 📜 **Peek at the rules in** <#1475791324136603780> 💮',
+      '',
+      '> 🫧 Enjoy `Chatting` in <#1475748787984142395>',
+      '```HAVE A GREAT TIME. 🌸```',
     ].join('\n'))
-    .setThumbnail(member.displayAvatarURL({ size: 256 }))
-    .setImage('attachment://banner.png')
-    .setFooter({ text: 'The Cubic Nation family' }).setTimestamp();
-  await channel.send({ content: `Welcome ${member}`, embeds: [card], files: [`${__dirname}/banner.png`] });
+    .setImage('attachment://banner.gif')
+    .setFooter({ text: `🪷 Total Members ${member.guild.memberCount}` });
+  await channel.send({
+    content: `${member} 🌸 Welcome To **Cubic Nation**!\n__**We're So Happy You're Here**__ 🦋✨`,
+    embeds: [card], files: [`${__dirname}/banner.gif`],
+  });
 };
 client.on('guildMemberAdd', (member) => {
   if (member.guild.id === HOME && !member.user.bot) sendWelcome(member).catch(console.error);
