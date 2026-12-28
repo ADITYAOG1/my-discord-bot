@@ -45,7 +45,7 @@ const NEEDS = {
   timeout: P.ModerateMembers, untimeout: P.ModerateMembers,
   kick: P.KickMembers, ban: P.BanMembers, unban: P.BanMembers,
   purge: P.ManageMessages, lock: P.ManageChannels, unlock: P.ManageChannels,
-  slowmode: P.ManageChannels,
+  slowmode: P.ManageChannels, testwelcome: P.ManageGuild,
 };
 
 // ---------- help menu ----------
@@ -71,6 +71,7 @@ const PAGES = {
     line('lock', 'Lock channel'),
     line('unlock', 'Unlock channel'),
     line('slowmode <seconds>', 'Set slowmode'),
+    line('testwelcome', 'Preview the welcome'),
   ] },
   general: { color: 0xff79c6, emoji: '🌸', title: 'General Commands', text: [
     line('afk [reason]', 'Set AFK'),
@@ -99,6 +100,32 @@ const bar = (value, max) => {
 };
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const card = (title, text, color) => ({ embeds: [embed(title, text, color)] });
+
+// ---------- welcome (Cubic Nation) ----------
+const HOME = '1475748787279495242';
+const WELCOME_CHANNEL = '1475748787384483867';
+const sendWelcome = async (member) => {
+  const channel = await member.guild.channels.fetch(WELCOME_CHANNEL);
+  const card = new EmbedBuilder().setColor(0x8b5cf6)
+    .setTitle('✨ Welcome to Cubic Nation ✨')
+    .setDescription([
+      `Hey ${member}, you made it! You are member **#${member.guild.memberCount}**.`,
+      '',
+      '**🚀 Start here**',
+      '📜 Read the rules in <#1475791324136603780>',
+      '🎭 Grab your roles in <#1475748787820695623>',
+      '💬 Say hi in <#1475748787984142395>',
+      '',
+      '> Be kind, have fun and enjoy your stay. 💜',
+    ].join('\n'))
+    .setThumbnail(member.displayAvatarURL({ size: 256 }))
+    .setImage('attachment://banner.png')
+    .setFooter({ text: 'The Cubic Nation family' }).setTimestamp();
+  await channel.send({ content: `Welcome ${member}`, embeds: [card], files: [`${__dirname}/banner.png`] });
+};
+client.on('guildMemberAdd', (member) => {
+  if (member.guild.id === HOME && !member.user.bot) sendWelcome(member).catch(console.error);
+});
 
 // ---------- commands ----------
 client.on('messageCreate', async (msg) => {
@@ -174,6 +201,11 @@ client.on('messageCreate', async (msg) => {
       return await say({ embeds: [embed(`🏰 ${g.name}`,
         `**Members:** ${g.memberCount}\n**Channels:** ${g.channels.cache.size}\n**Boosts:** ${g.premiumSubscriptionCount ?? 0}`)
         .setThumbnail(g.iconURL({ size: 256 }))] });
+    }
+
+    if (cmd === 'testwelcome') {
+      if (msg.guild.id !== HOME) return;
+      return await sendWelcome(msg.member);
     }
 
     // Channel tools
