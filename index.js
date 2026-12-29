@@ -2,7 +2,7 @@ const http = require('http');
 const { MongoClient } = require('mongodb');
 const {
   Client, GatewayIntentBits, PermissionFlagsBits: P, EmbedBuilder,
-  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ChannelType, Partials,
+  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ChannelType, Partials, AuditLogEvent,
 } = require('discord.js');
 
 const PREFIX = 'c!'; // C! works too
@@ -15,7 +15,7 @@ http.createServer((_, res) => res.end('Bot is running')).listen(process.env.PORT
 
 const client = new Client({
   partials: [Partials.GuildMember], // so leaves are seen for members not in the cache
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildInvites,
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildModeration,
     GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
   allowedMentions: { parse: ['users'], repliedUser: false },
   presence: { status: 'dnd', activities: [{ name: 'over the server 👀', type: ActivityType.Watching }] },
@@ -228,6 +228,48 @@ client.on('guildMemberRemove', (member) => {
   if (member.guild.id === HOME && member.user && !member.user.bot) sendGoodbye(member).catch(console.error);
 });
 
+// ---------- promotion card for new roles ----------
+const promotedBy = new Map();
+// join, verification and self-pick roles are not promotions
+const QUIET = new Set(['1475748787371773998', '1520112120430198957',
+  '1475748787346735206', '1475748787346735207', '1475748787346735208', '1475748787346735209',
+  '1493626167390109726', '1493626257282175117', '1493626322189025361', '1493626352648065157',
+  '1493626493601976320', '1493626632551006480', '1493871721885859890', '1493871853251461140',
+  '1493871941197758625', '1493871999259246707', '1493872065520992256']);
+
+client.on('guildAuditLogEntryCreate', async (entry, guild) => {
+  if (guild.id !== HOME || entry.action !== AuditLogEvent.MemberRoleUpdate) return;
+  try {
+    const added = entry.changes.filter((ch) => ch.key === '$add').flatMap((ch) => ch.new ?? [])
+      .map((r) => guild.roles.cache.get(r.id)).filter((r) => r && !r.managed && !QUIET.has(r.id));
+    if (!added.length) return;
+    const member = await guild.members.fetch(entry.targetId);
+    if (member.user.bot) return;
+    const by = promotedBy.get(member.id + added[0].id) ?? entry.executorId;
+    promotedBy.delete(member.id + added[0].id);
+    const file = ['promote.gif', 'promote.png', 'promote.jpg']
+      .find((f) => require('fs').existsSync(`${__dirname}/${f}`)) || 'banner.gif';
+    const promo = new EmbedBuilder().setColor(0xf5c542)
+      .setTitle('👑 ✦ PROMOTION ✦ 👑')
+      .setDescription([
+        `> 🎖️ **Candidate:** ${member}`,
+        '',
+        `> 🚀 **Has been promoted to:** ${added.join(' ')}`,
+        '',
+        `> 🖋️ **Promoted by:** <@${by}>`,
+        '```CONGRATULATIONS! WEAR IT WITH PRIDE. 🌟```',
+      ].join('\n'))
+      .setThumbnail(member.displayAvatarURL({ size: 256 }))
+      .setImage(`attachment://${file}`)
+      .setFooter({ text: '🏆 Cubic Nation Staff Office' }).setTimestamp();
+    const channel = await guild.channels.fetch('1475748787820695625');
+    await channel.send({ content: `🎉 Congratulations ${member}!`, embeds: [promo], files: [`${__dirname}/${file}`],
+      allowedMentions: { users: [member.id] } });
+  } catch (err) {
+    console.error('Promotion card failed:', err.message);
+  }
+});
+
 // ---------- commands ----------
 client.on('messageCreate', async (msg) => {
   if (msg.author.bot || !msg.guild) return;
@@ -347,28 +389,11 @@ client.on('messageCreate', async (msg) => {
         return await say('That role is equal to or higher than yours.');
       }
       const member = await msg.guild.members.fetch(userId);
+      promotedBy.set(userId + role.id, msg.author.id);
       const given = await member.roles.add(role, `Promoted by ${msg.author.tag}`).then(() => true).catch(() => false);
       if (!given) return await say("I couldn't give that role. Move my role above it in Server Settings, then try again.");
 
-      const file = ['promote.gif', 'promote.png', 'promote.jpg']
-        .find((f) => require('fs').existsSync(`${__dirname}/${f}`)) || 'banner.gif';
-      const promo = new EmbedBuilder().setColor(0xf5c542)
-        .setTitle('👑 ✦ PROMOTION ✦ 👑')
-        .setDescription([
-          `> 🎖️ **Candidate:** ${member}`,
-          '',
-          `> 🚀 **Has been promoted to:** ${role}`,
-          '',
-          `> 🖋️ **Promoted by:** ${msg.author}`,
-          '```CONGRATULATIONS! WEAR IT WITH PRIDE. 🌟```',
-        ].join('\n'))
-        .setThumbnail(member.displayAvatarURL({ size: 256 }))
-        .setImage(`attachment://${file}`)
-        .setFooter({ text: '🏆 Cubic Nation Staff Office' }).setTimestamp();
-      const channel = await msg.guild.channels.fetch('1475748787820695625');
-      await channel.send({ content: `🎉 Congratulations ${member}!`, embeds: [promo], files: [`${__dirname}/${file}`] });
-      await modLog(msg.guild, `👑 ${member} was promoted to ${role} by ${msg.author}`);
-      return await say(`Promotion posted in ${channel} ✅`);
+      return await say(`${member.user.username} got the role. The card goes to <#1475748787820695625> ✅`);
     }
 
     // Channel tools
