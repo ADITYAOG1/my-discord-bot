@@ -5,7 +5,7 @@ const {
   StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ChannelType, Partials,
 } = require('discord.js');
 
-const PREFIX = '-';
+const PREFIX = 'c!'; // C! works too
 let OK = '<:ok:1552499203811450891>';     // use <a:...> if animated
 let DOT = '<:dot:1555866911378776144>';
 let LUCK = '<:luck:1555867064516874341>';
@@ -46,7 +46,7 @@ const NEEDS = {
   timeout: P.ModerateMembers, untimeout: P.ModerateMembers,
   kick: P.KickMembers, ban: P.BanMembers, unban: P.BanMembers,
   purge: P.ManageMessages, lock: P.ManageChannels, unlock: P.ManageChannels,
-  slowmode: P.ManageChannels, testwelcome: P.ManageGuild, testgoodbye: P.ManageGuild,
+  slowmode: P.ManageChannels, testwelcome: P.ManageGuild, testgoodbye: P.ManageGuild, promote: P.ManageRoles,
 };
 
 // ---------- help menu ----------
@@ -74,6 +74,7 @@ const PAGES = {
     line('slowmode <seconds>', 'Set slowmode'),
     line('testwelcome', 'Preview the welcome'),
     line('testgoodbye', 'Preview the goodbye'),
+    line('promote @member @role', 'Promote with a card'),
   ] },
   general: { color: 0xff79c6, emoji: '🌸', title: 'General Commands', text: [
     line('afk [reason]', 'Set AFK'),
@@ -248,7 +249,7 @@ client.on('messageCreate', async (msg) => {
     }
 
     const mention = msg.content.match(new RegExp(`^<@!?${client.user.id}>\\s*`));
-    const used = mention?.[0] ?? (msg.content.startsWith(PREFIX) ? PREFIX : null);
+    const used = mention?.[0] ?? (msg.content.toLowerCase().startsWith(PREFIX) ? PREFIX : null);
     if (!used) return;
     const args = msg.content.slice(used.length).trim().split(/\s+/);
     const cmd = args.shift().toLowerCase();
@@ -332,6 +333,42 @@ client.on('messageCreate', async (msg) => {
     if (cmd === 'testgoodbye') {
       if (msg.guild.id !== HOME) return;
       return await sendGoodbye(msg.member);
+    }
+
+    if (cmd === 'promote') {
+      if (msg.guild.id !== HOME) return;
+      const userId = getId(args[0]);
+      const roleId = args[1]?.match(/^(?:<@&)?(\d{17,20})>?$/)?.[1];
+      const role = roleId && msg.guild.roles.cache.get(roleId);
+      if (!userId || !role || role.id === msg.guild.id || role.managed) {
+        return await say(`Use it like this: ${PREFIX}promote @member @role`);
+      }
+      if (msg.author.id !== msg.guild.ownerId && msg.member.roles.highest.comparePositionTo(role) <= 0) {
+        return await say('That role is equal to or higher than yours.');
+      }
+      const member = await msg.guild.members.fetch(userId);
+      const given = await member.roles.add(role, `Promoted by ${msg.author.tag}`).then(() => true).catch(() => false);
+      if (!given) return await say("I couldn't give that role. Move my role above it in Server Settings, then try again.");
+
+      const file = ['promote.gif', 'promote.png', 'promote.jpg']
+        .find((f) => require('fs').existsSync(`${__dirname}/${f}`)) || 'banner.gif';
+      const promo = new EmbedBuilder().setColor(0xf5c542)
+        .setTitle('👑 ✦ PROMOTION ✦ 👑')
+        .setDescription([
+          `> 🎖️ **Candidate:** ${member}`,
+          '',
+          `> 🚀 **Has been promoted to:** ${role}`,
+          '',
+          `> 🖋️ **Promoted by:** ${msg.author}`,
+          '```CONGRATULATIONS! WEAR IT WITH PRIDE. 🌟```',
+        ].join('\n'))
+        .setThumbnail(member.displayAvatarURL({ size: 256 }))
+        .setImage(`attachment://${file}`)
+        .setFooter({ text: '🏆 Cubic Nation Staff Office' }).setTimestamp();
+      const channel = await msg.guild.channels.fetch('1475748787820695625');
+      await channel.send({ content: `🎉 Congratulations ${member}!`, embeds: [promo], files: [`${__dirname}/${file}`] });
+      await modLog(msg.guild, `👑 ${member} was promoted to ${role} by ${msg.author}`);
+      return await say(`Promotion posted in ${channel} ✅`);
     }
 
     // Channel tools
