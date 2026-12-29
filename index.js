@@ -241,7 +241,7 @@ client.on('guildAuditLogEntryCreate', async (entry, guild) => {
   if (guild.id !== HOME || entry.action !== AuditLogEvent.MemberRoleUpdate) return;
   try {
     const added = entry.changes.filter((ch) => ch.key === '$add').flatMap((ch) => ch.new ?? [])
-      .map((r) => guild.roles.cache.get(r.id)).filter((r) => r && !r.managed && !QUIET.has(r.id));
+      .map((r) => guild.roles.cache.get(r.id)).filter((r) => r && !r.managed && (!QUIET.has(r.id) || promotedBy.has(entry.targetId + r.id)));
     if (!added.length) return;
     const member = await guild.members.fetch(entry.targetId);
     if (member.user.bot) return;
@@ -389,6 +389,9 @@ client.on('messageCreate', async (msg) => {
         return await say('That role is equal to or higher than yours.');
       }
       const member = await msg.guild.members.fetch(userId);
+      if (member.roles.cache.has(role.id)) {
+        return await say('They already have that role. Remove it first to post a new card.');
+      }
       promotedBy.set(userId + role.id, msg.author.id);
       const given = await member.roles.add(role, `Promoted by ${msg.author.tag}`).then(() => true).catch(() => false);
       if (!given) return await say("I couldn't give that role. Move my role above it in Server Settings, then try again.");
