@@ -2,7 +2,7 @@ const http = require('http');
 const { MongoClient } = require('mongodb');
 const {
   Client, GatewayIntentBits, PermissionFlagsBits: P, EmbedBuilder,
-  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ChannelType, Partials, AuditLogEvent,
+  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ButtonBuilder, ButtonStyle, ChannelType, Partials, AuditLogEvent,
 } = require('discord.js');
 
 const PREFIX = 'c!'; // C! works too
@@ -259,6 +259,92 @@ client.on('guildAuditLogEntryCreate', async (entry, guild) => {
       allowedMentions: { users: [member.id] } });
   } catch (err) {
     console.error('Promotion card failed:', err.message);
+  }
+});
+
+// ---------- tickets ----------
+const TICKET_PANEL = '1475748788256641253';
+const TICKET_CATEGORY = '1475748788256641252';
+const opening = new Set();
+const button = (id, label, emoji, style) => new ActionRowBuilder()
+  .addComponents(new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(style));
+const isStaff = (member) => member.permissions.has(P.ModerateMembers);
+
+async function sendTicketPanel() {
+  if (await flags.findOne({ _id: 'ticketPanel' })) return;
+  const channel = await client.channels.fetch(TICKET_PANEL);
+  const panel = new EmbedBuilder().setColor(0xff8fc7)
+    .setTitle('🎫 Cubic Nation Support')
+    .setDescription([
+      'Need help, want to report someone or apply for something?',
+      '',
+      '> 🌸 Tap the button below to open a private ticket',
+      '> 🛡️ Only you and the staff team can see it',
+      '> ⏳ Explain your issue and wait for a reply',
+    ].join('\n'))
+    .setFooter({ text: 'One open ticket per member' });
+  await channel.send({ embeds: [panel], components: [button('ticket_open', 'Open Ticket', '🎫', ButtonStyle.Primary)] });
+  await flags.insertOne({ _id: 'ticketPanel' });
+  console.log('Ticket panel sent');
+}
+
+async function openTicket(i) {
+  await i.deferReply({ flags: MessageFlags.Ephemeral });
+  if (opening.has(i.user.id)) return i.editReply('Your ticket is being created.');
+  opening.add(i.user.id);
+  try {
+    const all = await i.guild.channels.fetch();
+    const existing = all.find((ch) => ch?.topic === `ticket:${i.user.id}`);
+    if (existing) return await i.editReply(`You already have a ticket: ${existing}`);
+    const allow = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks];
+    const staff = i.guild.roles.cache.filter((r) => !r.managed && r.id !== i.guild.id && r.permissions.has(P.ModerateMembers));
+    const channel = await i.guild.channels.create({
+      name: `🎫︱ticket-${i.user.username}`.slice(0, 90), type: ChannelType.GuildText,
+      parent: TICKET_CATEGORY, topic: `ticket:${i.user.id}`,
+      permissionOverwrites: [
+        { id: i.guild.id, deny: [P.ViewChannel] },
+        { id: client.user.id, allow },
+        { id: i.user.id, allow },
+        ...staff.map((r) => ({ id: r.id, allow })),
+      ],
+    });
+    const hello = new EmbedBuilder().setColor(0xff8fc7)
+      .setDescription(`${DOT} **Ticket opened**\n\n${DOT} Tell us how we can help, ${i.user}.\n${DOT} Staff will reply soon.`)
+      .setThumbnail(i.user.displayAvatarURL({ size: 256 }));
+    await channel.send({ content: `${i.user}`, embeds: [hello], components: [button('ticket_close', 'Close Ticket', '🔒', ButtonStyle.Danger)] });
+    await modLog(i.guild, `🎫 Ticket opened by ${i.user}: ${channel}`);
+    return await i.editReply(`Your ticket is ready: ${channel}`);
+  } finally {
+    opening.delete(i.user.id);
+  }
+}
+
+async function closeTicket(i) {
+  const owner = i.channel.topic?.match(/^ticket:(\d+)$/)?.[1];
+  if (!owner) return;
+  if (i.user.id !== owner && !isStaff(i.member)) {
+    return i.reply({ content: 'Only staff or the ticket owner can close this.', flags: MessageFlags.Ephemeral });
+  }
+  await i.reply('🔒 Saving the chat and closing in 5 seconds...');
+  const messages = await i.channel.messages.fetch({ limit: 100 });
+  const text = [...messages.values()].reverse()
+    .map((m) => `[${m.createdAt.toISOString()}] ${m.author.username}: ${m.content} ${m.attachments.map((a) => a.url).join(' ')}`)
+    .join('\n');
+  const log = await logChannel(i.guild);
+  await log.send({ content: `🔒 Ticket of <@${owner}> closed by ${i.user}`, allowedMentions: { parse: [] },
+    files: [{ attachment: Buffer.from(text || 'No messages'), name: `ticket-${owner}.txt` }] });
+  setTimeout(() => i.channel.delete().catch(console.error), 5000);
+}
+
+client.on('interactionCreate', async (i) => {
+  if (!i.isButton() || !i.guild || i.guild.id !== HOME) return;
+  try {
+    if (i.customId === 'ticket_open') await openTicket(i);
+    if (i.customId === 'ticket_close') await closeTicket(i);
+  } catch (err) {
+    console.error('Ticket failed:', err.message);
+    const note = { content: 'Something went wrong. Please tell a staff member.', flags: MessageFlags.Ephemeral };
+    await (i.deferred || i.replied ? i.followUp(note) : i.reply(note)).catch(() => {});
   }
 });
 
@@ -676,6 +762,7 @@ async function liftBans() {
     console.log(`Logged in as ${client.user.tag}`);
     loadEmojis().catch(console.error);
     cleanNames().catch(console.error);
+    sendTicketPanel().catch((err) => console.error('Ticket panel failed:', err.message));
     setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).then(openChat).then(makeVerification).catch((err) => console.error('Layout error:', err.message));
     setInterval(() => liftBans().catch(console.error), 60000);
   });
