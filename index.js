@@ -135,7 +135,7 @@ client.on('guildMemberAdd', (member) => {
 // ---------- mod logs ----------
 let creating;
 const logChannel = async (guild) => {
-  const found = guild.channels.cache.find((ch) => ch.isTextBased() && ch.name.includes('mod-logs'));
+  const found = guild.channels.cache.find((ch) => ch.isTextBased() && ch.name.normalize('NFKC').toLowerCase().includes('mod-logs'));
   if (found) return found;
   const staff = guild.roles.cache.filter((r) => !r.managed && r.id !== guild.id && r.permissions.has(P.ModerateMembers));
   creating ??= guild.channels.create({
@@ -493,6 +493,44 @@ async function cleanNames() {
   console.log(`Channel names: ${renamed} renamed, ${failed} failed`);
 }
 
+// One-time channel layout setup
+const styled = (text, upper, digit) => [...text.toUpperCase()].map((c) => {
+  if (c >= 'A' && c <= 'Z') return String.fromCodePoint(upper + c.charCodeAt(0) - 65);
+  if (c >= '0' && c <= '9') return String.fromCodePoint(digit + Number(c));
+  return c;
+}).join('');
+const mono = (t) => styled(t, 0x1d670, 0x1d7f6);
+const plain = (t) => t.normalize('NFKC').toLowerCase();
+
+async function arrangeChannels() {
+  if (await flags.findOne({ _id: 'layout1' })) return;
+  const guild = await client.guilds.fetch(HOME);
+  await logChannel(guild);
+  const all = await guild.channels.fetch();
+  const find = (word) => all.find((ch) => ch && ch.type !== ChannelType.GuildCategory && plain(ch.name).includes(word));
+  const place = async (channel, parent, name) => {
+    if (!channel) return console.log(`Layout: ${name} not found`);
+    await channel.edit({ name, parent, lockPermissions: false }); // keeps who can see it
+  };
+
+  await place(find('verification'), '1475748787820695624', `🌸︙${mono('verification')}`);
+
+  const mod = all.find((ch) => ch?.type === ChannelType.GuildCategory && plain(ch.name).includes('moderation'))
+    ?? await guild.channels.create({
+      name: `𒇲 ❯ ❯ ❯ 「${styled('moderation', 0x1d400, 0x1d7ce)}」〣`, type: ChannelType.GuildCategory,
+    });
+  await place(find('mod-logs'), mod.id, `🛡︙${mono('mod-logs')}`);
+  await place(find('bump'), mod.id, `🛡︙${mono('bump')}`);
+
+  for (const word of ['p2-incense', 'owo']) {
+    if (!find(word)) {
+      await guild.channels.create({ name: `🎰〢${mono(word)}⊹`, parent: '1475748787984142393' });
+    }
+  }
+  await flags.insertOne({ _id: 'layout1' });
+  console.log('Layout done');
+}
+
 // Lift expired temp bans every minute
 async function liftBans() {
   for (const b of await tempbans.find({ until: { $lte: Date.now() } }).toArray()) {
@@ -518,7 +556,7 @@ async function liftBans() {
     console.log(`Logged in as ${client.user.tag}`);
     loadEmojis().catch(console.error);
     cleanNames().catch(console.error);
-    setupLogs().catch(console.error);
+    setupLogs().then(arrangeChannels).catch((err) => console.error('Layout error:', err.message));
     setInterval(() => liftBans().catch(console.error), 60000);
   });
   await client.login(process.env.TOKEN);
