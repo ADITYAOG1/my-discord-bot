@@ -565,6 +565,27 @@ async function moveBump() {
   console.log('Move done: bump');
 }
 
+// One-time: open the new Fun Zone channels the same way as general chat
+async function openChat() {
+  if (await flags.findOne({ _id: 'open1' })) return;
+  const guild = await client.guilds.fetch(HOME);
+  const all = await guild.channels.fetch();
+  const general = all.get('1475748787984142395');
+  for (const word of ['p2-incense', 'owo']) {
+    const channel = all.find((ch) => ch?.type === ChannelType.GuildText && readable(ch.name).includes(word));
+    if (!channel) { console.log(`Open: ${word} not found`); continue; }
+    await channel.permissionOverwrites.set(general.permissionOverwrites.cache);
+    console.log(`Open: ${word} now matches general chat`);
+  }
+  const members = guild.roles.cache.get('1475748787371773998');
+  const need = [P.ViewChannel, P.SendMessages];
+  const chats = ['1475748787984142395', '1475791586968469615', '1475748787984142394', '1475792365766574141',
+    '1475748787984142396', '1475748788256641247', '1475748787984142389'];
+  const blocked = chats.filter((id) => !all.get(id)?.permissionsFor(members)?.has(need));
+  console.log(`Open check: blocked chats = ${blocked.map((id) => readable(all.get(id)?.name ?? id)).join(', ') || 'none'}`);
+  await flags.insertOne({ _id: 'open1' });
+}
+
 // Lift expired temp bans every minute
 async function liftBans() {
   for (const b of await tempbans.find({ until: { $lte: Date.now() } }).toArray()) {
@@ -590,7 +611,7 @@ async function liftBans() {
     console.log(`Logged in as ${client.user.tag}`);
     loadEmojis().catch(console.error);
     cleanNames().catch(console.error);
-    setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).catch((err) => console.error('Layout error:', err.message));
+    setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).then(openChat).catch((err) => console.error('Layout error:', err.message));
     setInterval(() => liftBans().catch(console.error), 60000);
   });
   await client.login(process.env.TOKEN);
