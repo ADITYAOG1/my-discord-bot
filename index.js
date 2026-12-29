@@ -628,6 +628,24 @@ async function openChat() {
   await flags.insertOne({ _id: 'open1' });
 }
 
+// One-time: recreate the deleted verification channel
+async function makeVerification() {
+  if (await flags.findOne({ _id: 'verify1' })) return;
+  const guild = await client.guilds.fetch(HOME);
+  const all = await guild.channels.fetch();
+  let channel = all.find((ch) => ch?.type === ChannelType.GuildText && readable(ch.name).includes('verification'));
+  channel ??= await guild.channels.create({
+    name: `🌸︙${mono('verification')}`, type: ChannelType.GuildText, parent: '1475748787820695624',
+    permissionOverwrites: [
+      { id: guild.id, deny: [P.SendMessages] },
+      { id: '1520112120430198957', allow: [P.ViewChannel, P.ReadMessageHistory], deny: [P.SendMessages] },
+      { id: '1475748787371773997', allow: [P.ViewChannel, P.SendMessages] },
+    ],
+  });
+  await flags.insertOne({ _id: 'verify1' });
+  console.log(`Verification ready: ${channel.id}`);
+}
+
 // Lift expired temp bans every minute
 async function liftBans() {
   for (const b of await tempbans.find({ until: { $lte: Date.now() } }).toArray()) {
@@ -653,7 +671,7 @@ async function liftBans() {
     console.log(`Logged in as ${client.user.tag}`);
     loadEmojis().catch(console.error);
     cleanNames().catch(console.error);
-    setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).then(openChat).catch((err) => console.error('Layout error:', err.message));
+    setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).then(openChat).then(makeVerification).catch((err) => console.error('Layout error:', err.message));
     setInterval(() => liftBans().catch(console.error), 60000);
   });
   await client.login(process.env.TOKEN);
