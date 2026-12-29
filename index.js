@@ -46,51 +46,43 @@ const NEEDS = {
   timeout: P.ModerateMembers, untimeout: P.ModerateMembers,
   kick: P.KickMembers, ban: P.BanMembers, unban: P.BanMembers,
   purge: P.ManageMessages, lock: P.ManageChannels, unlock: P.ManageChannels,
-  slowmode: P.ManageChannels, testwelcome: P.ManageGuild, testgoodbye: P.ManageGuild, promote: P.ManageRoles,
+  slowmode: P.ManageChannels, promote: P.ManageRoles,
 };
 
 // ---------- help menu ----------
 const line = (usage, text) => `${DOT} \`${PREFIX}${usage}\` : ${text}`;
 const PAGES = {
-  staff: { color: 0xf1c40f, emoji: '👑', title: 'Staff Hierarchy', text: [
-    '`Head` > `Senior Admin` > `Junior Admin` > `Senior Moderator` > `Moderator` > `Junior Moderator` > `Staff`',
+  staff: { color: 0xf1c40f, emoji: '👑', title: 'Staff Hierarchy', about: 'Who is in charge', text: [
+    '👑 **Head**', '┗ 💎 **Senior Admin**', '　┗ 🔷 **Junior Admin**', '　　┗ 🛡️ **Senior Moderator**',
+    '　　　┗ ⚔️ **Moderator**', '　　　　┗ 🌱 **Junior Moderator**', '　　　　　┗ 🤝 **Staff**',
   ] },
-  warns: { color: 0xe74c3c, emoji: '🚨', title: 'Warnings', text: [
+  warns: { color: 0xe74c3c, emoji: '🚨', title: 'Warnings', about: 'Warn, check and reset', text: [
     line('warn @user [reason]', 'Warn a member'),
-    line('warns @user', 'Check warnings'),
+    line('warns @user', 'Warn record'),
     line('clearwarns @user', 'Reset warnings'),
-    '', '**Warn Punishments**',
-    ...Object.entries(PUNISH).map(([n, p]) => `\`${n}\` : ${p.label}`),
+    '', '**⚖️ Punishment Ladder**',
+    ...Object.entries(PUNISH).map(([n, p]) => `> \`${n.padStart(2)}\` ➜ ${p.label}`),
   ] },
-  punish: { color: 0x9b59b6, emoji: '⚔️', title: 'Punishments', text: [
+  punish: { color: 0x9b59b6, emoji: '⚔️', title: 'Punishments', about: 'Timeout, kick and ban', text: [
     line('timeout @user 10m [reason]', 'Timeout'),
     line('untimeout @user', 'Remove timeout'),
     line('kick @user [reason]', 'Kick'),
-    line('ban @user [1d] [reason]', 'Ban (time optional)'),
+    line('ban @user [1d] [reason]', 'Ban'),
     line('unban <user_id>', 'Unban'),
+  ] },
+  tools: { color: 0x3498db, emoji: '🛠️', title: 'Server Tools', about: 'Channels and promotions', text: [
     line('purge <1-100>', 'Delete messages'),
     line('lock', 'Lock channel'),
     line('unlock', 'Unlock channel'),
     line('slowmode <seconds>', 'Set slowmode'),
-    line('testwelcome', 'Preview the welcome'),
-    line('testgoodbye', 'Preview the goodbye'),
-    line('promote @member @role', 'Promote with a card'),
+    line('promote @member @role', 'Promote a member'),
   ] },
-  general: { color: 0xff79c6, emoji: '🌸', title: 'General Commands', text: [
+  general: { color: 0xff79c6, emoji: '🌸', title: 'General', about: 'For everyone', text: [
     line('afk [reason]', 'Set AFK'),
     line('av [@user]', 'View avatar'),
-    line('help', 'Show this menu'),
-    line('ping', 'Bot speed'),
-    line('userinfo [@user]', 'Member card'),
-    line('serverinfo', 'Server card'),
     line('invites [@user]', 'Invite count'),
     line('inviteboard', 'Top inviters'),
-  ] },
-  fun: { color: 0x2ecc71, emoji: '🎮', title: 'Fun Zone', text: [
-    line('8ball <question>', 'Ask the magic ball'),
-    line('roll [sides]', 'Roll a dice'),
-    line('ship @user', 'Love meter'),
-    line('coinflip', 'Heads or tails'),
+    line('help', 'This menu'),
   ] },
 };
 
@@ -322,13 +314,17 @@ client.on('messageCreate', async (msg) => {
     // General
     if (cmd === 'help') {
       const menu = new StringSelectMenuBuilder().setCustomId('help_menu')
-        .setPlaceholder('✨ Pick a category...')
-        .addOptions(Object.entries(PAGES).map(([value, p]) => ({ value, label: p.title, emoji: p.emoji })));
-      const list = Object.values(PAGES).map((p) => `${p.emoji} **${p.title}**`).join('\n\n');
-      return await msg.reply({
-        embeds: [embed('📖 Command Guide', `Choose a category below.\n\n${list}\n\n${LUCK}`)],
-        components: [new ActionRowBuilder().addComponents(menu)],
-      });
+        .setPlaceholder('🌸 Open a category...')
+        .addOptions(Object.entries(PAGES).map(([value, p]) => ({ value, label: p.title, emoji: p.emoji, description: p.about })));
+      const home = embed('˚ ₊ ✦ Cubic Nation Command Center ✦ ₊ ˚', [
+        `Hey ${msg.author}, what do you need today?`,
+        '',
+        ...Object.values(PAGES).map((p) => `> ${p.emoji} **${p.title}**\n> -# ${p.about}`),
+        '',
+        `${LUCK} Prefix: \`${PREFIX}\``,
+      ].join('\n'), 0xff8fc7).setImage('attachment://banner.gif');
+      return await msg.reply({ embeds: [home], files: [`${__dirname}/banner.gif`],
+        components: [new ActionRowBuilder().addComponents(menu)] });
     }
     if (cmd === 'afk') {
       const reason = args.join(' ') || 'AFK';
@@ -340,42 +336,8 @@ client.on('messageCreate', async (msg) => {
       return await say({ embeds: [new EmbedBuilder().setTitle(`${user.username}'s avatar`)
         .setImage(user.displayAvatarURL({ size: 1024 }))] });
     }
-    if (cmd === 'coinflip') return await say(Math.random() < 0.5 ? '🪙 Heads' : '🪙 Tails');
 
-    if (cmd === 'ping') return await say(card('🏓 Pong!', `Latency: **${Math.max(client.ws.ping, 0)}ms**`));
-    if (cmd === '8ball') {
-      if (!args.length) return await say('Ask me a question first 🎱');
-      return await say(card('🎱 Magic 8-Ball', pick(['Yes, definitely.', 'No way.', 'Ask again later.',
-        'Signs point to yes.', 'Very doubtful.', 'Without a doubt.']), 0x2ecc71));
-    }
-    if (cmd === 'roll') {
-      const sides = Math.min(Math.max(parseInt(args[0], 10) || 6, 2), 1000);
-      return await say(`🎲 ${msg.author} rolled **${1 + Math.floor(Math.random() * sides)}** (1-${sides})`);
-    }
-    if (cmd === 'ship') {
-      const other = getId(args[0]);
-      if (!other) return await say('Mention someone to ship with 💘');
-      const score = Number((BigInt(other) + BigInt(msg.author.id)) % 101n);
-      return await say(card('💘 Love Meter', `${msg.author} + <@${other}>\n${bar(score, 100)} **${score}%**`, 0xff79c6));
-    }
-    if (cmd === 'userinfo') {
-      const m = await msg.guild.members.fetch(getId(args[0]) || msg.author.id);
-      const t = (ms) => `<t:${Math.floor(ms / 1000)}:R>`;
-      return await say({ embeds: [embed(`🪪 ${m.user.username}`,
-        `**Joined server:** ${t(m.joinedTimestamp)}\n**Account made:** ${t(m.user.createdTimestamp)}\n**Top role:** ${m.roles.highest}`)
-        .setThumbnail(m.displayAvatarURL({ size: 256 }))] });
-    }
-    if (cmd === 'serverinfo') {
-      const g = msg.guild;
-      return await say({ embeds: [embed(`🏰 ${g.name}`,
-        `**Members:** ${g.memberCount}\n**Channels:** ${g.channels.cache.size}\n**Boosts:** ${g.premiumSubscriptionCount ?? 0}`)
-        .setThumbnail(g.iconURL({ size: 256 }))] });
-    }
 
-    if (cmd === 'testwelcome') {
-      if (msg.guild.id !== HOME) return;
-      return await sendWelcome(msg.member);
-    }
 
     if (cmd === 'invites') {
       const id = getId(args[0]) || msg.author.id;
@@ -390,10 +352,6 @@ client.on('messageCreate', async (msg) => {
       return await say(card('🏆 Invite Leaderboard', list, 0x3498db));
     }
 
-    if (cmd === 'testgoodbye') {
-      if (msg.guild.id !== HOME) return;
-      return await sendGoodbye(msg.member);
-    }
 
     if (cmd === 'promote') {
       if (msg.guild.id !== HOME) return;
