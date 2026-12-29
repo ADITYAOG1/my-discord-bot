@@ -531,6 +531,28 @@ async function arrangeChannels() {
   console.log('Layout done');
 }
 
+// One-time restyle of the staff channels
+const SMALL = 'ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ';
+const readable = (t) => [...plain(t)].map((c) => {
+  if (c === 'ᴩ') return 'p';
+  const i = SMALL.indexOf(c);
+  return i < 0 ? c : String.fromCharCode(97 + i);
+}).join('');
+async function restyleStaff() {
+  if (await flags.findOne({ _id: 'layout2' })) return;
+  const guild = await client.guilds.fetch(HOME);
+  const all = await guild.channels.fetch();
+  let done = 0;
+  for (const [word, emoji] of [['staff-chat', '⚙️'], ['moderation-log', '🛡️']]) {
+    const channel = all.find((ch) => ch?.type === ChannelType.GuildText && readable(ch.name).includes(word));
+    if (!channel) { console.log(`Restyle: ${word} not found (${all.map((ch) => ch?.name).join(' | ')})`); continue; }
+    await channel.setName(`${emoji}︙${mono(word)}`);
+    done++;
+  }
+  if (done === 2) await flags.insertOne({ _id: 'layout2' });
+  console.log(`Restyle done: ${done} of 2`);
+}
+
 // Lift expired temp bans every minute
 async function liftBans() {
   for (const b of await tempbans.find({ until: { $lte: Date.now() } }).toArray()) {
@@ -556,7 +578,7 @@ async function liftBans() {
     console.log(`Logged in as ${client.user.tag}`);
     loadEmojis().catch(console.error);
     cleanNames().catch(console.error);
-    setupLogs().then(arrangeChannels).catch((err) => console.error('Layout error:', err.message));
+    setupLogs().then(arrangeChannels).then(restyleStaff).catch((err) => console.error('Layout error:', err.message));
     setInterval(() => liftBans().catch(console.error), 60000);
   });
   await client.login(process.env.TOKEN);
