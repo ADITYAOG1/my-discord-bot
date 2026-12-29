@@ -322,8 +322,8 @@ client.on('messageCreate', async (msg) => {
         ...Object.values(PAGES).map((p) => `> ${p.emoji} **${p.title}**\n> -# ${p.about}`),
         '',
         `${LUCK} Prefix: \`${PREFIX}\``,
-      ].join('\n'), 0xff8fc7).setImage('attachment://banner.gif');
-      return await msg.reply({ embeds: [home], files: [`${__dirname}/banner.gif`],
+      ].join('\n'), 0xff8fc7);
+      return await msg.reply({ embeds: [home],
         components: [new ActionRowBuilder().addComponents(menu)] });
     }
     if (cmd === 'afk') {
