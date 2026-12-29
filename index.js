@@ -553,6 +553,18 @@ async function restyleStaff() {
   console.log(`Restyle done: ${done} of 2`);
 }
 
+// One-time move of the bump channel into Gateway
+async function moveBump() {
+  if (await flags.findOne({ _id: 'layout3' })) return;
+  const guild = await client.guilds.fetch(HOME);
+  const all = await guild.channels.fetch();
+  const bump = all.find((ch) => ch?.type === ChannelType.GuildText && readable(ch.name).includes('bump'));
+  if (!bump) return console.log('Move: bump not found');
+  await bump.edit({ name: `🎀│・${mono('bump')}`, parent: '1475748787384483866', lockPermissions: false });
+  await flags.insertOne({ _id: 'layout3' });
+  console.log('Move done: bump');
+}
+
 // Lift expired temp bans every minute
 async function liftBans() {
   for (const b of await tempbans.find({ until: { $lte: Date.now() } }).toArray()) {
@@ -578,7 +590,7 @@ async function liftBans() {
     console.log(`Logged in as ${client.user.tag}`);
     loadEmojis().catch(console.error);
     cleanNames().catch(console.error);
-    setupLogs().then(arrangeChannels).then(restyleStaff).catch((err) => console.error('Layout error:', err.message));
+    setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).catch((err) => console.error('Layout error:', err.message));
     setInterval(() => liftBans().catch(console.error), 60000);
   });
   await client.login(process.env.TOKEN);
