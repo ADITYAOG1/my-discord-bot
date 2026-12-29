@@ -634,13 +634,18 @@ async function makeVerification() {
   const guild = await client.guilds.fetch(HOME);
   const all = await guild.channels.fetch();
   let channel = all.find((ch) => ch?.type === ChannelType.GuildText && readable(ch.name).includes('verification'));
+  const roles = await guild.roles.fetch();
+  for (const id of ['1520112120430198957', '1475748787371773997']) {
+    if (!roles.has(id)) console.log(`Verification: role ${id} no longer exists`);
+  }
+  console.log(`Verification roles: ${roles.filter((r) => /verif/i.test(r.name)).map((r) => `${r.name}=${r.id}`).join(', ') || 'none'}`);
   channel ??= await guild.channels.create({
     name: `🌸︙${mono('verification')}`, type: ChannelType.GuildText, parent: '1475748787820695624',
     permissionOverwrites: [
       { id: guild.id, deny: [P.SendMessages] },
       { id: '1520112120430198957', allow: [P.ViewChannel, P.ReadMessageHistory], deny: [P.SendMessages] },
       { id: '1475748787371773997', allow: [P.ViewChannel, P.SendMessages] },
-    ],
+    ].filter((o) => o.id === guild.id || roles.has(o.id)),
   });
   await flags.insertOne({ _id: 'verify1' });
   console.log(`Verification ready: ${channel.id}`);
