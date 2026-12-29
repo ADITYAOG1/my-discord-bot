@@ -149,11 +149,11 @@ const logChannel = async (guild) => {
   }).finally(() => { creating = null; });
   return creating;
 };
-const modLog = async (guild, text) => {
+const modLog = async (guild, text, avatar = null) => {
   if (guild.id !== HOME) return;
   try {
     const channel = await logChannel(guild);
-    await channel.send({ embeds: [new EmbedBuilder().setColor(0xe67e22).setDescription(text.slice(0, 4000)).setTimestamp()] });
+    await channel.send({ embeds: [new EmbedBuilder().setColor(0xe67e22).setDescription(text.slice(0, 4000)).setThumbnail(avatar).setTimestamp()] });
   } catch (err) {
     console.error('Mod log failed:', err.message);
   }
@@ -252,11 +252,11 @@ client.on('guildAuditLogEntryCreate', async (entry, guild) => {
     const promo = new EmbedBuilder().setColor(0xf5c542)
       .setTitle('👑 ✦ PROMOTION ✦ 👑')
       .setDescription([
-        `> 🎖️ **Candidate:** ${member}`,
+        `${DOT} **Candidate:** ${member}`,
         '',
-        `> 🚀 **Has been promoted to:** ${added.join(' ')}`,
+        `${DOT} **Has been promoted to:** ${added.join(' ')}`,
         '',
-        `> 🖋️ **Promoted by:** <@${by}>`,
+        `${DOT} **Promoted by:** <@${by}>`,
         '```CONGRATULATIONS! WEAR IT WITH PRIDE. 🌟```',
       ].join('\n'))
       .setThumbnail(member.displayAvatarURL({ size: 256 }))
@@ -280,6 +280,24 @@ client.on('messageCreate', async (msg) => {
       await modLog(msg.guild, `${content}\nChannel: ${msg.channel}`);
     }
     return sent;
+  };
+
+  // one card style for every staff action
+  const report = async (headline, { user, reason, extra = [] } = {}) => {
+    const target = user ? await client.users.fetch(user).catch(() => null) : null;
+    const text = [
+      `${DOT} **${headline}** ${OK}`,
+      '',
+      user ? `${DOT} **User:** <@${user}>` : null,
+      `${DOT} **Moderator:** ${msg.author}`,
+      reason ? `${DOT} **Reason:** ${reason}` : null,
+      ...extra.map((e) => `${DOT} ${e}`),
+    ].filter((l) => l !== null).join('\n');
+    const avatar = (target ?? msg.author).displayAvatarURL({ size: 256 });
+    const card = new EmbedBuilder().setColor(0xff8fc7).setDescription(text)
+      .setThumbnail(avatar).setFooter({ text: 'Cubic Nation Moderation' }).setTimestamp();
+    await msg.channel.send({ content: user ? `<@${user}>` : undefined, embeds: [card] });
+    await modLog(msg.guild, `${text}\n${DOT} **Channel:** ${msg.channel}`, avatar);
   };
 
   try {
@@ -396,7 +414,7 @@ client.on('messageCreate', async (msg) => {
       const given = await member.roles.add(role, `Promoted by ${msg.author.tag}`).then(() => true).catch(() => false);
       if (!given) return await say("I couldn't give that role. Move my role above it in Server Settings, then try again.");
 
-      return await say(`${member.user.username} got the role. The card goes to <#1475748787820695625> ✅`);
+      return await report('The user has been promoted', { user: userId, extra: [`**Role:** ${role}`, '**Card:** <#1475748787820695625>'] });
     }
 
     // Channel tools
@@ -405,18 +423,18 @@ client.on('messageCreate', async (msg) => {
       if (!Number.isInteger(n) || n < 1 || n > 100) return await say('Use a number from 1 to 100.');
       await msg.delete();
       const gone = await msg.channel.bulkDelete(n, true);
-      return await say(`${gone.size} messages purged by ${msg.author} ${OK}`);
+      return await report('Messages have been purged', { extra: [`**Amount:** ${gone.size}`] });
     }
     if (cmd === 'lock' || cmd === 'unlock') {
       await msg.channel.permissionOverwrites.edit(msg.guild.roles.everyone,
         { SendMessages: cmd === 'lock' ? false : null });
-      return await say(`Channel is ${cmd}ed by ${msg.author} ${OK}`);
+      return await report(`The channel has been ${cmd}ed`, { extra: [`**Channel:** ${msg.channel}`] });
     }
     if (cmd === 'slowmode') {
       const s = Number(args[0]);
       if (!Number.isInteger(s) || s < 0 || s > 21600) return await say('Use 0 to 21600 seconds.');
       await msg.channel.setRateLimitPerUser(s);
-      return await say(`Slowmode set to ${s}s by ${msg.author} ${OK}`);
+      return await report('Slowmode has been set', { extra: [`**Delay:** ${s}s`] });
     }
 
     if (!Object.hasOwn(NEEDS, cmd)) return;
@@ -438,12 +456,12 @@ client.on('messageCreate', async (msg) => {
     }
     if (cmd === 'clearwarns') {
       await warns.deleteOne(filter);
-      return await say(`${who} warns are cleared by ${msg.author} ${OK}`);
+      return await report('The warnings have been cleared', { user: id });
     }
     if (cmd === 'unban') {
       await msg.guild.members.unban(id);
       await tempbans.deleteOne(filter);
-      return await say(`${who} is unbanned by ${msg.author} ${OK}`);
+      return await report('The user has been unbanned', { user: id });
     }
 
     const target = await msg.guild.members.fetch(id).catch(() => null);
@@ -463,7 +481,8 @@ client.on('messageCreate', async (msg) => {
       if (ms) await tempbans.updateOne(filter, { $set: { until: Date.now() + ms } }, { upsert: true });
       else await tempbans.deleteOne(filter);
     };
-    const done = (action) => say(`${who} is ${action} by ${msg.author} ${reason} ${OK}`);
+    const done = (action) => report(`The user has been ${action}`, { user: id, reason,
+      extra: duration && (cmd === 'ban' || cmd === 'timeout') ? [`**Ends:** <t:${Math.floor((Date.now() + duration) / 1000)}:R>`] : [] });
 
     if (cmd === 'ban') { await ban(duration); return await done('banned'); }
     if (cmd === 'kick') { await target.kick(reason); return await done('kicked'); }
@@ -472,17 +491,17 @@ client.on('messageCreate', async (msg) => {
       await target.timeout(duration, reason);
       return await done('timed out');
     }
-    if (cmd === 'untimeout') { await target.timeout(null); return await done('untimed out'); }
+    if (cmd === 'untimeout') { await target.timeout(null); return await done('released from timeout'); }
     if (cmd === 'warn') {
       const doc = await warns.findOneAndUpdate(filter,
         { $inc: { count: 1 }, $push: { reasons: reason } },
         { upsert: true, returnDocument: 'after' });
-      await say(`${who} is warned by ${msg.author} ${reason} #${doc.count} ${OK}`);
+      await report('The user has been warned', { user: id, reason, extra: [`**Warn count:** #${doc.count}`] });
       const p = PUNISH[doc.count] ?? (doc.count > 16 ? PUNISH[16] : null);
       if (!p) return;
       if (p.timeout) await target.timeout(p.timeout, `${doc.count} warns`);
       else await ban(p.ban);
-      return await say(`${who} got a ${p.label} for ${doc.count} warns ${OK}`);
+      return await report('Auto punishment applied', { user: id, extra: [`**Punishment:** ${p.label}`, `**Warn count:** #${doc.count}`] });
     }
   } catch (err) {
     console.error(err);
