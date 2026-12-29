@@ -2,7 +2,7 @@ const http = require('http');
 const { MongoClient } = require('mongodb');
 const {
   Client, GatewayIntentBits, PermissionFlagsBits: P, EmbedBuilder,
-  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ButtonBuilder, ButtonStyle, ChannelType, Partials, AuditLogEvent,
+  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, Partials, AuditLogEvent,
 } = require('discord.js');
 
 const PREFIX = 'c!'; // C! works too
@@ -270,26 +270,56 @@ const button = (id, label, emoji, style) => new ActionRowBuilder()
   .addComponents(new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji).setStyle(style));
 const isStaff = (member) => member.permissions.has(P.ModerateMembers);
 
+const TYPES = {
+  support: { emoji: '🌸', label: 'General Support', about: 'Questions and help', color: 0xff8fc7 },
+  report: { emoji: '🚨', label: 'Report a Member', about: 'Rule breaking or scams', color: 0xe74c3c },
+  staff: { emoji: '👑', label: 'Staff Application', about: 'Join the team', color: 0xf1c40f },
+  partner: { emoji: '🤝', label: 'Partnership', about: 'Partner with our server', color: 0x3498db },
+};
+
 async function sendTicketPanel() {
-  if (await flags.findOne({ _id: 'ticketPanel' })) return;
+  if (await flags.findOne({ _id: 'ticketPanel2' })) return;
   const channel = await client.channels.fetch(TICKET_PANEL);
+  const old = await channel.messages.fetch({ limit: 50 });
+  for (const m of old.values()) {
+    if (m.author.id === client.user.id && m.components[0]?.components[0]?.customId === 'ticket_open') await m.delete();
+  }
   const panel = new EmbedBuilder().setColor(0xff8fc7)
-    .setTitle('🎫 Cubic Nation Support')
+    .setTitle('˚ ₊ ✦ Cubic Nation Help Desk ✦ ₊ ˚')
     .setDescription([
-      'Need help, want to report someone or apply for something?',
+      '**Need a hand? We have got you.**',
       '',
-      '> 🌸 Tap the button below to open a private ticket',
-      '> 🛡️ Only you and the staff team can see it',
-      '> ⏳ Explain your issue and wait for a reply',
+      ...Object.values(TYPES).map((t) => `> ${t.emoji} **${t.label}**\n> -# ${t.about}`),
+      '',
+      '🔒 Private  •  ⚡ Fast  •  🛡️ Staff only',
     ].join('\n'))
+    .setThumbnail(channel.guild.iconURL({ size: 256 }))
     .setFooter({ text: 'One open ticket per member' });
-  await channel.send({ embeds: [panel], components: [button('ticket_open', 'Open Ticket', '🎫', ButtonStyle.Primary)] });
-  await flags.insertOne({ _id: 'ticketPanel' });
+  const menu = new StringSelectMenuBuilder().setCustomId('ticket_type')
+    .setPlaceholder('🎫 Choose your ticket type...')
+    .addOptions(Object.entries(TYPES).map(([value, t]) => ({ value, label: t.label, emoji: t.emoji, description: t.about })));
+  await channel.send({ embeds: [panel], components: [new ActionRowBuilder().addComponents(menu)] });
+  await flags.insertOne({ _id: 'ticketPanel2' });
   console.log('Ticket panel sent');
 }
 
+async function askTicket(i) {
+  const type = i.values[0];
+  const input = new TextInputBuilder().setCustomId('reason').setLabel('Tell us what you need')
+    .setStyle(TextInputStyle.Paragraph).setMinLength(5).setMaxLength(900).setRequired(true);
+  await i.showModal(new ModalBuilder().setCustomId(`ticket_form:${type}`).setTitle(TYPES[type].label)
+    .addComponents(new ActionRowBuilder().addComponents(input)));
+}
+
+const controls = (claimed) => new ActionRowBuilder().addComponents(
+  new ButtonBuilder().setCustomId('ticket_claim').setLabel(claimed ? 'Claimed' : 'Claim').setEmoji('🙋')
+    .setStyle(ButtonStyle.Success).setDisabled(claimed),
+  new ButtonBuilder().setCustomId('ticket_close').setLabel('Close').setEmoji('🔒').setStyle(ButtonStyle.Danger),
+);
+
 async function openTicket(i) {
   await i.deferReply({ flags: MessageFlags.Ephemeral });
+  const t = TYPES[i.customId.split(':')[1]];
   if (opening.has(i.user.id)) return i.editReply('Your ticket is being created.');
   opening.add(i.user.id);
   try {
@@ -298,8 +328,11 @@ async function openTicket(i) {
     if (existing) return await i.editReply(`You already have a ticket: ${existing}`);
     const allow = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks];
     const staff = i.guild.roles.cache.filter((r) => !r.managed && r.id !== i.guild.id && r.permissions.has(P.ModerateMembers));
+    const count = (await flags.findOneAndUpdate({ _id: 'ticketCount' }, { $inc: { n: 1 } },
+      { upsert: true, returnDocument: 'after' })).n;
+    const number = String(count).padStart(4, '0');
     const channel = await i.guild.channels.create({
-      name: `🎫︱ticket-${i.user.username}`.slice(0, 90), type: ChannelType.GuildText,
+      name: `${t.emoji}︱ticket-${number}`, type: ChannelType.GuildText,
       parent: TICKET_CATEGORY, topic: `ticket:${i.user.id}`,
       permissionOverwrites: [
         { id: i.guild.id, deny: [P.ViewChannel] },
@@ -308,15 +341,30 @@ async function openTicket(i) {
         ...staff.map((r) => ({ id: r.id, allow })),
       ],
     });
-    const hello = new EmbedBuilder().setColor(0xff8fc7)
-      .setDescription(`${DOT} **Ticket opened**\n\n${DOT} Tell us how we can help, ${i.user}.\n${DOT} Staff will reply soon.`)
-      .setThumbnail(i.user.displayAvatarURL({ size: 256 }));
-    await channel.send({ content: `${i.user}`, embeds: [hello], components: [button('ticket_close', 'Close Ticket', '🔒', ButtonStyle.Danger)] });
-    await modLog(i.guild, `🎫 Ticket opened by ${i.user}: ${channel}`);
-    return await i.editReply(`Your ticket is ready: ${channel}`);
+    const hello = new EmbedBuilder().setColor(t.color)
+      .setTitle(`${t.emoji} ${t.label} #${number}`)
+      .setDescription([
+        `${DOT} **Opened by:** ${i.user}`,
+        `${DOT} **Time:** <t:${Math.floor(Date.now() / 1000)}:R>`,
+        '',
+        '**📝 Details**',
+        `>>> ${i.fields.getTextInputValue('reason')}`,
+      ].join('\n'))
+      .setThumbnail(i.user.displayAvatarURL({ size: 256 }))
+      .setFooter({ text: 'A staff member will be with you soon' });
+    await channel.send({ content: `${i.user}`, embeds: [hello], components: [controls(false)] });
+    await modLog(i.guild, `🎫 ${t.label} #${number} opened by ${i.user}: ${channel}`);
+    return await i.editReply(`✨ Your ticket is ready: ${channel}`);
   } finally {
     opening.delete(i.user.id);
   }
+}
+
+async function claimTicket(i) {
+  if (!isStaff(i.member)) return i.reply({ content: 'Only staff can claim tickets.', flags: MessageFlags.Ephemeral });
+  await i.update({ components: [controls(true)] });
+  await i.channel.send({ embeds: [new EmbedBuilder().setColor(0x2ecc71)
+    .setDescription(`🙋 ${i.user} has claimed this ticket and will help you.`)] });
 }
 
 async function closeTicket(i) {
@@ -331,16 +379,21 @@ async function closeTicket(i) {
     .map((m) => `[${m.createdAt.toISOString()}] ${m.author.username}: ${m.content} ${m.attachments.map((a) => a.url).join(' ')}`)
     .join('\n');
   const log = await logChannel(i.guild);
+  const user = await client.users.fetch(owner).catch(() => null);
+  await user?.send({ content: '🔒 Your Cubic Nation ticket was closed. Here is a copy of the chat.',
+    files: [{ attachment: Buffer.from(text || 'No messages'), name: 'ticket.txt' }] }).catch(() => {});
   await log.send({ content: `🔒 Ticket of <@${owner}> closed by ${i.user}`, allowedMentions: { parse: [] },
     files: [{ attachment: Buffer.from(text || 'No messages'), name: `ticket-${owner}.txt` }] });
   setTimeout(() => i.channel.delete().catch(console.error), 5000);
 }
 
 client.on('interactionCreate', async (i) => {
-  if (!i.isButton() || !i.guild || i.guild.id !== HOME) return;
+  if (!i.guild || i.guild.id !== HOME) return;
   try {
-    if (i.customId === 'ticket_open') await openTicket(i);
-    if (i.customId === 'ticket_close') await closeTicket(i);
+    if (i.isStringSelectMenu() && i.customId === 'ticket_type') await askTicket(i);
+    if (i.isModalSubmit() && i.customId.startsWith('ticket_form:')) await openTicket(i);
+    if (i.isButton() && i.customId === 'ticket_claim') await claimTicket(i);
+    if (i.isButton() && i.customId === 'ticket_close') await closeTicket(i);
   } catch (err) {
     console.error('Ticket failed:', err.message);
     const note = { content: 'Something went wrong. Please tell a staff member.', flags: MessageFlags.Ephemeral };
