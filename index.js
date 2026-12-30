@@ -814,6 +814,20 @@ async function makeGames() {
   console.log(`Games done: ${moved} of 5`);
 }
 
+// One-time: bot command back to Fun Zone, selfies renamed to images
+async function tidyFun() {
+  if (await flags.findOne({ _id: 'games2' })) return;
+  const guild = await client.guilds.fetch(HOME);
+  const all = await guild.channels.fetch();
+  const find = (word) => all.find((ch) => ch?.type === ChannelType.GuildText && readable(ch.name).includes(word));
+  const bot = find('bot-command');
+  const pics = find('selfies');
+  if (bot) await bot.edit({ name: bot.name.replace('🧊', '🎰'), parent: '1475748787984142393', lockPermissions: false });
+  if (pics) await pics.setName(pics.name.includes(mono('selfies')) ? pics.name.replace(mono('selfies'), mono('images')) : `🎰〢${mono('images')}⊹`);
+  if (bot && pics) await flags.insertOne({ _id: 'games2' });
+  console.log(`Tidy done: bot-command ${bot ? 'moved' : 'not found'}, selfies ${pics ? 'renamed' : 'not found'}`);
+}
+
 // Lift expired temp bans every minute
 async function liftBans() {
   for (const b of await tempbans.find({ until: { $lte: Date.now() } }).toArray()) {
@@ -840,7 +854,7 @@ async function liftBans() {
     loadEmojis().catch(console.error);
     cleanNames().catch(console.error);
     sendTicketPanel().catch((err) => console.error('Ticket panel failed:', err.message));
-    setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).then(openChat).then(makeVerification).then(makeGames).catch((err) => console.error('Layout error:', err.message));
+    setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).then(openChat).then(makeVerification).then(makeGames).then(tidyFun).catch((err) => console.error('Layout error:', err.message));
     setInterval(() => liftBans().catch(console.error), 60000);
   });
   await client.login(process.env.TOKEN);
