@@ -2,7 +2,7 @@ const http = require('http');
 const { MongoClient } = require('mongodb');
 const {
   Client, GatewayIntentBits, PermissionFlagsBits: P, EmbedBuilder,
-  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, Partials, AuditLogEvent,
+  StringSelectMenuBuilder, ActionRowBuilder, MessageFlags, ActivityType, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, UserSelectMenuBuilder, OverwriteType, ChannelType, Partials, AuditLogEvent,
 } = require('discord.js');
 
 const PREFIX = 'c!'; // C! works too
@@ -15,13 +15,13 @@ http.createServer((_, res) => res.end('Bot is running')).listen(process.env.PORT
 
 const client = new Client({
   partials: [Partials.GuildMember], // so leaves are seen for members not in the cache
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildModeration,
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildInvites, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildModeration,
     GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
   allowedMentions: { parse: ['users'], repliedUser: false },
   presence: { status: 'dnd', activities: [{ name: 'over the server 👀', type: ActivityType.Watching }] },
 });
 
-let warns, tempbans, flags, joins;
+let warns, tempbans, flags, joins, vcs;
 const afk = new Map();
 
 // ---------- helpers ----------
@@ -398,6 +398,185 @@ client.on('interactionCreate', async (i) => {
     console.error('Ticket failed:', err.message);
     const note = { content: 'Something went wrong. Please tell a staff member.', flags: MessageFlags.Ephemeral };
     await (i.deferred || i.replied ? i.followUp(note) : i.reply(note)).catch(() => {});
+  }
+});
+
+// ---------- personal voice channels ----------
+const VC_TRIGGER = '1475748788466483340';
+const VC_CATEGORY = '1475748788466483335';
+const making = new Set();
+
+// rebuilds a room's permissions from the Private VC channel plus the owner's choices
+const vcPerms = (guild, room) => {
+  const list = guild.channels.cache.get(VC_TRIGGER).permissionOverwrites.cache.map((o) => ({
+    id: o.id, type: o.type, allow: new Set(o.allow.toArray()), deny: new Set(o.deny.toArray()),
+  }));
+  const entry = (id, type) => {
+    let found = list.find((o) => o.id === id);
+    if (!found) list.push(found = { id, type, allow: new Set(), deny: new Set() });
+    return found;
+  };
+  const set = (o, perm, yes) => {
+    (yes ? o.deny : o.allow).delete(perm);
+    (yes ? o.allow : o.deny).add(perm);
+  };
+  entry(guild.id, OverwriteType.Role);
+  for (const o of list.filter((p) => p.type === OverwriteType.Role)) {
+    if (room.locked) set(o, 'Connect', false);
+    if (room.hidden) set(o, 'ViewChannel', false);
+  }
+  for (const id of [room.owner, client.user.id, ...room.allowed]) {
+    for (const perm of ['ViewChannel', 'Connect', 'Speak']) set(entry(id, OverwriteType.Member), perm, true);
+  }
+  for (const id of room.blocked) set(entry(id, OverwriteType.Member), 'Connect', false);
+  return list.map((o) => ({ id: o.id, type: o.type, allow: [...o.allow], deny: [...o.deny] }));
+};
+
+const vcPanel = (ownerId) => {
+  const btn = (id, label, emoji) => new ButtonBuilder().setCustomId(id).setLabel(label).setEmoji(emoji)
+    .setStyle(ButtonStyle.Secondary);
+  const pick = (id, text) => new ActionRowBuilder().addComponents(
+    new UserSelectMenuBuilder().setCustomId(id).setPlaceholder(text));
+  const panel = new EmbedBuilder().setColor(0x22d3ee)
+    .setAuthor({ name: '🎙️ VOICE CONTROL DECK' })
+    .setDescription([
+      `### Your room, your rules <@${ownerId}>`,
+      '```',
+      '✏️ Rename    👥 Limit     🔒 Lock',
+      '👻 Hide      👑 Claim     ➕ Invite',
+      '```',
+      '-# The room disappears when everyone leaves.',
+    ].join('\n'));
+  return { embeds: [panel], components: [
+    new ActionRowBuilder().addComponents(btn('vc_name', 'Rename', '✏️'), btn('vc_limit', 'Limit', '👥'),
+      btn('vc_lock', 'Lock', '🔒'), btn('vc_hide', 'Hide', '👻'), btn('vc_claim', 'Claim', '👑')),
+    pick('vc_invite', '➕ Invite a member'),
+    pick('vc_remove', '🚫 Remove a member'),
+  ] };
+};
+
+async function makeRoom(state) {
+  const { member, guild } = state;
+  if (making.has(member.id)) return;
+  making.add(member.id);
+  try {
+    const mine = await vcs.findOne({ owner: member.id });
+    const old = mine && guild.channels.cache.get(mine._id);
+    if (old) return await state.setChannel(old);
+    const room = { owner: member.id, locked: false, hidden: false, allowed: [], blocked: [] };
+    const channel = await guild.channels.create({
+      name: `🍷〢${member.displayName}'s VC`.slice(0, 100), type: ChannelType.GuildVoice,
+      parent: VC_CATEGORY, permissionOverwrites: vcPerms(guild, room),
+    });
+    await vcs.insertOne({ _id: channel.id, ...room });
+    try {
+      await state.setChannel(channel);
+    } catch (err) {
+      await dropRoom(channel);
+      throw err;
+    }
+    await channel.send(vcPanel(member.id));
+  } finally {
+    making.delete(member.id);
+  }
+}
+
+async function dropRoom(channel) {
+  await vcs.deleteOne({ _id: channel.id });
+  await channel.delete().catch(() => {});
+}
+
+client.on('voiceStateUpdate', async (before, after) => {
+  if (after.guild.id !== HOME || before.channelId === after.channelId) return;
+  try {
+    const left = before.channel;
+    if (left && left.members.size === 0 && await vcs.findOne({ _id: left.id })) await dropRoom(left);
+    if (after.channelId === VC_TRIGGER && !after.member.user.bot) await makeRoom(after);
+  } catch (err) {
+    console.error('Voice room failed:', err.message);
+  }
+});
+
+async function cleanRooms() {
+  const guild = await client.guilds.fetch(HOME);
+  for (const room of await vcs.find().toArray()) {
+    const channel = guild.channels.cache.get(room._id);
+    if (!channel) await vcs.deleteOne({ _id: room._id });
+    else if (channel.members.size === 0) await dropRoom(channel);
+  }
+  console.log('Voice rooms ready');
+}
+
+client.on('interactionCreate', async (i) => {
+  if (!i.customId?.startsWith('vc_') || !i.guild) return;
+  const say = (content) => {
+    const note = { content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } };
+    return i.deferred || i.replied ? i.followUp(note) : i.reply(note);
+  };
+  try {
+    const room = await vcs.findOne({ _id: i.channelId });
+    if (!room) return await say('This room no longer exists.');
+    const channel = i.channel;
+
+    if (i.customId === 'vc_claim') {
+      if (channel.members.has(room.owner)) return await say('The owner is still here.');
+      if (!channel.members.has(i.user.id)) return await say('Join the room first.');
+      room.owner = i.user.id;
+    } else if (i.user.id !== room.owner) {
+      return await say('Only the room owner can do that.');
+    }
+
+    if (i.customId === 'vc_name' || i.customId === 'vc_limit') {
+      const isName = i.customId === 'vc_name';
+      const input = new TextInputBuilder().setCustomId('value').setStyle(TextInputStyle.Short)
+        .setLabel(isName ? 'New room name' : 'Member limit (0 = no limit)').setMaxLength(isName ? 80 : 2).setRequired(true);
+      return await i.showModal(new ModalBuilder().setCustomId(`${i.customId}_form`)
+        .setTitle(isName ? 'Rename your room' : 'Set the limit')
+        .addComponents(new ActionRowBuilder().addComponents(input)));
+    }
+    if (i.customId === 'vc_name_form') {
+      const name = i.fields.getTextInputValue('value').trim();
+      if (!name) return await say('Type a name first.');
+      // Discord allows only 2 renames per 10 minutes, so don't wait for it
+      channel.setName(`🍷〢${name}`).catch((err) => console.error(err.message));
+      return await say(`✏️ Renaming to **${name}**. Discord allows 2 renames per 10 minutes.`);
+    }
+    if (i.customId === 'vc_limit_form') {
+      const limit = Number(i.fields.getTextInputValue('value').trim());
+      if (!Number.isInteger(limit) || limit < 0 || limit > 99) return await say('Use a number from 0 to 99.');
+      await channel.setUserLimit(limit);
+      return await say(`👥 Limit set to ${limit || 'no limit'}.`);
+    }
+
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    let done = '👑 This room is yours now.';
+    if (i.customId === 'vc_lock') {
+      room.locked = !room.locked;
+      done = room.locked ? '🔒 Room locked. Invite people from the menu.' : '🔓 Room unlocked.';
+    }
+    if (i.customId === 'vc_hide') {
+      room.hidden = !room.hidden;
+      done = room.hidden ? '👻 Room hidden.' : '👀 Room visible again.';
+    }
+    if (i.customId === 'vc_invite' || i.customId === 'vc_remove') {
+      const id = i.values[0];
+      if (id === room.owner || id === client.user.id) return await i.editReply("You can't pick that user.");
+      room.allowed = room.allowed.filter((u) => u !== id);
+      room.blocked = room.blocked.filter((u) => u !== id);
+      const invite = i.customId === 'vc_invite';
+      (invite ? room.allowed : room.blocked).push(id);
+      done = invite ? `➕ <@${id}> can now join.` : `🚫 <@${id}> has been removed.`;
+    }
+    await channel.permissionOverwrites.set(vcPerms(i.guild, room));
+    await vcs.replaceOne({ _id: room._id }, room);
+    if (i.customId === 'vc_remove') {
+      const target = channel.members.get(i.values[0]);
+      await target?.voice.disconnect().catch(() => {});
+    }
+    await i.editReply({ content: done, allowedMentions: { parse: [] } });
+  } catch (err) {
+    console.error('Voice control failed:', err.message);
+    await say("That didn't work. Please try again.").catch(() => {});
   }
 });
 
@@ -849,11 +1028,13 @@ async function liftBans() {
   tempbans = mongo.db('bot').collection('tempbans');
   flags = mongo.db('bot').collection('flags');
   joins = mongo.db('bot').collection('joins');
+  vcs = mongo.db('bot').collection('vcs');
   client.once('clientReady', () => {
     console.log(`Logged in as ${client.user.tag}`);
     loadEmojis().catch(console.error);
     cleanNames().catch(console.error);
     sendTicketPanel().catch((err) => console.error('Ticket panel failed:', err.message));
+    cleanRooms().catch((err) => console.error('Voice rooms failed:', err.message));
     setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).then(openChat).then(makeVerification).then(makeGames).then(tidyFun).catch((err) => console.error('Layout error:', err.message));
     setInterval(() => liftBans().catch(console.error), 60000);
   });
