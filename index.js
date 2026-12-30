@@ -790,6 +790,30 @@ async function makeVerification() {
   console.log(`Verification ready: ${channel.id}`);
 }
 
+// One-time: split game and fun-bot channels into their own category
+async function makeGames() {
+  if (await flags.findOne({ _id: 'games1' })) return;
+  const guild = await client.guilds.fetch(HOME);
+  const all = await guild.channels.fetch();
+  const fun = all.get('1475748787984142393');
+  const title = `「${styled('games', 0x1d400, 0x1d7ce)}」`;
+  const name = /「.*」/.test(fun.name) ? fun.name.replace(/「.*」/, title) : title;
+  const games = all.find((ch) => ch?.type === ChannelType.GuildCategory && ch.name === name)
+    ?? await guild.channels.create({ name, type: ChannelType.GuildCategory,
+      permissionOverwrites: fun.permissionOverwrites.cache });
+  await games.setPosition(fun.position + 1).catch((err) => console.log(`Games position: ${err.message}`));
+  let moved = 0;
+  for (const word of ['gaming-chat', 'poke-two', 'bot-command', 'p2-incense', 'owo']) {
+    const channel = all.find((ch) => ch?.type === ChannelType.GuildText && readable(ch.name).includes(word));
+    if (!channel) { console.log(`Games: ${word} not found`); continue; }
+    const renamed = channel.name.includes('🎰') ? channel.name.replace('🎰', '🧊') : `🧊〢${mono(word)}⊹`;
+    await channel.edit({ name: renamed, parent: games.id, lockPermissions: false });
+    moved++;
+  }
+  await flags.insertOne({ _id: 'games1' });
+  console.log(`Games done: ${moved} of 5`);
+}
+
 // Lift expired temp bans every minute
 async function liftBans() {
   for (const b of await tempbans.find({ until: { $lte: Date.now() } }).toArray()) {
@@ -816,7 +840,7 @@ async function liftBans() {
     loadEmojis().catch(console.error);
     cleanNames().catch(console.error);
     sendTicketPanel().catch((err) => console.error('Ticket panel failed:', err.message));
-    setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).then(openChat).then(makeVerification).catch((err) => console.error('Layout error:', err.message));
+    setupLogs().then(arrangeChannels).then(restyleStaff).then(moveBump).then(openChat).then(makeVerification).then(makeGames).catch((err) => console.error('Layout error:', err.message));
     setInterval(() => liftBans().catch(console.error), 60000);
   });
   await client.login(process.env.TOKEN);
