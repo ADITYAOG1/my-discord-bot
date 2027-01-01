@@ -46,7 +46,7 @@ const NEEDS = {
   timeout: P.ModerateMembers, untimeout: P.ModerateMembers,
   kick: P.KickMembers, ban: P.BanMembers, unban: P.BanMembers,
   purge: P.ManageMessages, lock: P.ManageChannels, unlock: P.ManageChannels,
-  slowmode: P.ManageChannels, promote: P.ManageRoles, addemoji: P.ManageGuildExpressions,
+  slowmode: P.ManageChannels, promote: P.ManageRoles, addsticker: P.ManageGuildExpressions,
 };
 
 // ---------- help menu ----------
@@ -76,7 +76,7 @@ const PAGES = {
     line('unlock', 'Unlock channel'),
     line('slowmode <seconds>', 'Set slowmode'),
     line('promote @member @role', 'Promote a member'),
-    line('addemoji [names]', 'Attach images to add emojis'),
+    line('addsticker [names]', 'Attach images to add stickers'),
   ] },
   general: { color: 0xff79c6, emoji: '🌸', title: 'General', about: 'For everyone', text: [
     line('afk [reason]', 'Set AFK'),
@@ -694,28 +694,31 @@ client.on('messageCreate', async (msg) => {
       return await report('The user has been promoted', { user: userId, extra: [`**Role:** ${role}`, '**Card:** <#1475748787820695625>'] });
     }
 
-    if (cmd === 'addemoji') {
+    if (cmd === 'addsticker') {
       // images can be on this message or on the one it replies to
       const source = msg.attachments.size ? msg
         : msg.reference ? await msg.fetchReference().catch(() => msg) : msg;
       const images = [...source.attachments.values()].filter((a) => a.contentType?.startsWith('image/'));
-      if (!images.length) return await say(`Attach images with ${PREFIX}addemoji, or reply to a message that has images.`);
-      await say(`Adding ${images.length} emoji(s)...`);
-      const added = [];
-      let failed = 0;
+      if (!images.length) return await say(`Attach images with ${PREFIX}addsticker, or reply to a message that has images.`);
+      await say(`Adding ${images.length} sticker(s)...`);
+      let added = 0;
+      const problems = [];
       for (const [n, a] of images.entries()) {
-        // Discord's own image server shrinks the picture to emoji size
-        const scale = Math.min(1, 128 / Math.max(a.width, a.height));
-        const url = `${a.proxyURL}${a.proxyURL.includes('?') ? '&' : '?'}width=${Math.round(a.width * scale)}&height=${Math.round(a.height * scale)}`;
-        const name = (args[n] || `cn_${msg.id.slice(-4)}_${n + 1}`).replace(/\W/g, '_').slice(0, 32).padEnd(2, '_');
+        // Discord's image server resizes to sticker size and converts to PNG
+        const gif = a.contentType === 'image/gif';
+        const scale = 320 / Math.max(a.width, a.height);
+        const url = `${a.proxyURL}${a.proxyURL.includes('?') ? '&' : '?'}width=${Math.round(a.width * scale)}&height=${Math.round(a.height * scale)}${gif ? '' : '&format=png'}`;
+        const name = (args[n] || `cubic_${msg.id.slice(-4)}_${n + 1}`).slice(0, 30).padEnd(2, '_');
         try {
-          added.push(await msg.guild.emojis.create({ attachment: url, name }));
+          await msg.guild.stickers.create({ file: { attachment: url, name: gif ? 'sticker.gif' : 'sticker.png' }, name, tags: '😄' });
+          added++;
         } catch (err) {
-          failed++;
-          console.error('Add emoji failed:', err.message);
+          problems.push(`#${n + 1}: ${err.message}`);
+          console.error('Add sticker failed:', err.message);
         }
       }
-      return await say(`Added ${added.length}: ${added.join(' ')}${failed ? `\nCouldn't add ${failed}.` : ''}`);
+      console.log(`Stickers added: ${added} of ${images.length}`);
+      return await say(`Added ${added} of ${images.length} stickers.${problems.length ? `\n${problems.join('\n')}` : ''}`.slice(0, 2000));
     }
 
     // Channel tools
