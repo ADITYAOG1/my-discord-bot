@@ -695,8 +695,11 @@ client.on('messageCreate', async (msg) => {
     }
 
     if (cmd === 'addemoji') {
-      const images = [...msg.attachments.values()].filter((a) => a.contentType?.startsWith('image/'));
-      if (!images.length) return await say(`Attach up to 10 images and type ${PREFIX}addemoji with them.`);
+      // images can be on this message or on the one it replies to
+      const source = msg.attachments.size ? msg
+        : msg.reference ? await msg.fetchReference().catch(() => msg) : msg;
+      const images = [...source.attachments.values()].filter((a) => a.contentType?.startsWith('image/'));
+      if (!images.length) return await say(`Attach images with ${PREFIX}addemoji, or reply to a message that has images.`);
       await say(`Adding ${images.length} emoji(s)...`);
       const added = [];
       let failed = 0;
